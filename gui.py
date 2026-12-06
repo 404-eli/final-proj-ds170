@@ -1,17 +1,13 @@
-"""atesked window: the same planner as main.py, in a small tkinter window.
+"""atesked window: the same planner as main.py, inside a small tkinter window.
 
-run from the project root:  python gui.py
+run from the project root using python gui.py:
+- top: a text box with Send (enter also sends), Reset, and Help buttons, a one line "try this" hint under it, and three template buttons that only fill the text box with a sentence to complete.
+- left: the "how to talk to atesked" panel (always visible).
+- middle: the week as a grid, 7 days x 15 hours, with a color legend.
+- right: the rules understood from the last request.
+- bottom: cost, nodes expanded, and runtime, or the error message in red.
 
-top      a text box with Send (enter also sends), Reset and Help buttons, a one
-         line "try this" hint under it, and three template buttons that only
-         fill the text box with a sentence to complete
-left     the "how to talk to atesked" panel (always visible)
-middle   the week as a grid, 7 days x 15 hours, with a color legend
-right    the rules understood from the last request
-bottom   cost, nodes expanded and runtime, or the error message in red
-
-this file only draws things. planning is planner.plan(), the same function the
-command line uses, so the parser and the search are not touched.
+this file only handles drawing things. planning goes through planner.plan(), the exact same function the command line uses, so the parser and search stay untouched.
 """
 
 import re
@@ -24,23 +20,22 @@ from model import DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, hour_label, to
 from planner import Session, plan
 
 # cell colors by mark (the marks are the ones the text grid prints).
-# an empty cell is white; a task that did not move is pale blue so it still
-# stands out from an empty slot.
+# an empty cell stays white; a task that didnt move is pale blue so it still stands out from an empty slot.
 WHITE = "white"
 COLORS = {
-    "[F]": "#c8c8c8",         # fixed event: grey
-    "[N]": "#a6dba6",         # new: green
-    "[M]": "#ffbf6b",         # moved: orange
-    "":    "#cfe3f7",         # placed and unchanged: pale blue
-    BLOCKED_MARK: "#f6b8b8",  # blocked: light red
+    "[F]": "#c8c8c8",         # fixed event: grey.
+    "[N]": "#a6dba6",         # new: green.
+    "[M]": "#ffbf6b",         # moved: orange.
+    "":    "#cfe3f7",         # placed and unchanged: pale blue.
+    BLOCKED_MARK: "#f6b8b8",  # blocked: light red.
 }
 LEGEND = [("fixed", "[F]"), ("new", "[N]"), ("moved", "[M]"),
           ("unchanged", ""), ("blocked", BLOCKED_MARK)]
-LOCK = "\U0001F512"    # shown in front of the name of a fixed event
+LOCK = "\U0001F512"    # shows up in front of the name of a fixed event.
 ERROR_COLOR = "#c00000"
 HINT_COLOR = "#555555"
-CELL_CHARS = 11        # width of one grid cell, in characters
-NAME_CHARS = 10        # longest name shown in a cell (a fixed event also shows the lock)
+CELL_CHARS = 11        # width of one grid cell, in characters.
+NAME_CHARS = 10        # longest name shown in a cell (a fixed event also shows the lock).
 
 # the template buttons: (button text, key in help_text.TEMPLATES).
 TEMPLATE_BUTTONS = [("+ Fixed event", "fixed"), ("+ Flexible task", "task"),
@@ -49,10 +44,9 @@ TEMPLATE_BUTTONS = [("+ Fixed event", "fixed"), ("+ Flexible task", "task"),
 HINTS = [EXAMPLES[key] for key, _, _ in PATTERNS]
 
 
-# the window. one Session holds the rules between requests, as in main.py.
+# the main window. one Session holds the rules between requests, just like in main.py.
 class App:
-    # build every widget once; the grid labels are kept in self.cells so they
-    # can be recolored after each request instead of being rebuilt.
+    # builds every widget once; the grid labels get saved in self.cells so we can recolor them after each request instead of rebuilding everything from scratch.
     def __init__(self, root, session=None):
         self.root = root
         self.session = session or Session()
@@ -80,7 +74,7 @@ class App:
         self.set_hint(HINTS[0])
         self.draw_grid()
 
-    # the text box with Send / Reset / Help, the hint under it, and the template buttons.
+    # builds the text box with Send / Reset / Help, the hint under it, and the template buttons.
     def build_top(self, root):
         top = tk.Frame(root, padx=6, pady=6)
         top.pack(fill="x")
@@ -103,7 +97,7 @@ class App:
             tk.Button(templates, text=text,
                       command=lambda k=key: self.fill_template(k)).pack(side="left", padx=(6, 0))
 
-    # the "how to talk to atesked" panel on the left: always visible, read only.
+    # builds the "how to talk to atesked" panel on the left: always visible and read only.
     def build_help_panel(self, parent):
         panel = tk.LabelFrame(parent, text="How to talk to AteSked", padx=4, pady=4)
         panel.pack(side="left", fill="y")
@@ -113,8 +107,7 @@ class App:
         text.pack(fill="both", expand=True)
         self.help_panel = text
 
-    # the 7 x 15 grid of labels, with the day names above and the hours on the
-    # left. returns {slot: label} so a slot number finds its cell directly.
+    # builds the 7 x 15 grid of labels, with day names on top and hours on the left. returns {slot: label} so a slot number finds its cell directly.
     def build_grid(self, parent):
         for day in range(NUM_DAYS):
             tk.Label(parent, text=DAY_NAMES[day], font=("TkDefaultFont", 9, "bold")
@@ -130,7 +123,7 @@ class App:
                 cells[to_slot(day, hour)] = label
         return cells
 
-    # a row of small colored boxes under the grid saying what each color means.
+    # draws a row of small colored boxes under the grid showing what each color means.
     def build_legend(self, parent):
         legend = tk.Frame(parent, pady=6)
         legend.grid(row=HOURS_PER_DAY + 1, column=0, columnspan=NUM_DAYS + 1, sticky="w")
@@ -143,10 +136,9 @@ class App:
         tk.Label(legend, text="empty", bg=WHITE, relief="ridge", bd=1,
                  padx=6).pack(side="left", padx=3)
 
-    # recolor every cell from the session's current plan.
-    # build_marks gives {slot: (mark, name)} for the occupied slots, the same
-    # data the text grid is made from; any slot not in it is empty.
-    # a fixed event (grey) gets a lock in front of its name.
+    # recolors every cell from the session's current plan.
+    # build_marks gives {slot: (mark, name)} for the occupied slots, the exact same data the text grid uses; any slot not in it stays empty.
+    # a fixed event (grey) gets a lock icon right in front of its name.
     def draw_grid(self):
         session = self.session
         marks = build_marks(session.fixed_events, session.blocks,
@@ -164,37 +156,37 @@ class App:
                 text = name[:NAME_CHARS]
             label.config(text=text, bg=COLORS[mark])
 
-    # replace the text in the "understood" panel (one line per rule).
+    # replaces the text in the "understood" panel (one line per rule).
     def set_understood(self, lines):
         self.understood.config(state="normal")
         self.understood.delete("1.0", "end")
         self.understood.insert("1.0", "\n".join(lines))
         self.understood.config(state="disabled")
 
-    # show the status line; errors are red, normal stats are black.
-    # newlines become spaces so a long message wraps in one label.
+    # shows the status line; errors turn red, normal stats stay black.
+    # newlines get turned into spaces so a long message wraps inside one label.
     def set_status(self, text, error=False):
         self.status.config(text=" ".join(text.split("\n")),
                            fg=ERROR_COLOR if error else "black")
 
-    # the one-line hint under the text box.
+    # updates the one-line hint right under the text box.
     def set_hint(self, example):
         self.hint.config(text=f"Try this: {example}")
 
-    # after a parse error the parser's "Did you mean: ...?" line becomes the hint.
+    # after a parse error, grabs the parser's "Did you mean: ...?" line and makes it the new hint.
     def hint_from_error(self, message):
         found = re.search(r"Did you mean: (.*)\?", message)
         if found:
             self.set_hint(found.group(1))
 
-    # put a template sentence in the text box and select its first blank.
-    # nothing is sent: the user fills the blanks and presses Send.
+    # drops a template sentence into the text box and highlights its first blank.
+    # nothing gets sent yet: the user fills in the blanks and hits Send.
     def fill_template(self, key):
         self.entry.delete(0, "end")
         self.entry.insert(0, TEMPLATES[key])
         self.select_blank(0)
 
-    # select the first blank at or after position start; false when there is none.
+    # highlights the first blank at or after position start; returns false when none are left.
     def select_blank(self, start):
         at = self.entry.get().find(BLANK, start)
         if at < 0:
@@ -204,16 +196,13 @@ class App:
         self.entry.icursor(at + len(BLANK))
         return True
 
-    # the Tab key jumps to the next blank; with no blank left it moves the focus as usual.
+    # pressing Tab jumps straight to the next blank; with no blanks left it moves focus normally.
     def next_blank(self, event=None):
         if self.select_blank(self.entry.index("insert")):
             return "break"
         return None
 
-    # send what is in the text box. the search can take a moment, so the status
-    # line says "planning..." first. on success the box is cleared; on any
-    # failure it keeps the text so it can be corrected. a sentence that still
-    # has blanks is not sent.
+    # sends whatever is in the text box. the search can take a second, so the status line says "planning..." first. on success the box clears out; on any failure it keeps the text so you can fix it. a sentence that still has blanks wont get sent.
     def send(self, event=None):
         line = self.entry.get().strip()
         if not line:
@@ -239,7 +228,7 @@ class App:
             self.set_status(outcome.message, error=True)
         self.draw_grid()
 
-    # forget every rule, as the "reset" command does.
+    # wipes every rule clean, just like the "reset" command does.
     def reset(self):
         self.session.__init__()
         self.set_understood([])
@@ -248,8 +237,7 @@ class App:
         self.set_hint(HINTS[0])
         self.draw_grid()
 
-    # a separate window with the full rules: every pattern with two examples,
-    # fixed vs flexible, the 7am-10pm limit and what it can't understand.
+    # pops up a separate window with the full rules: every pattern with two examples, fixed vs flexible, the 7am-10pm limit, and what it cant understand.
     def show_help(self):
         window = tk.Toplevel(self.root)
         window.title("AteSked help")

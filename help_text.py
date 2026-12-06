@@ -1,12 +1,9 @@
 """the help text for atesked, shared by the command line (main.py) and the window.
 
-PATTERNS is the one list of sentence patterns. the help table is built from it,
-and the parser takes its "did you mean" examples from it, so the help, the
-error hints and the parser can never drift apart.
+PATTERNS is the one main list of sentence patterns. the help table gets built from it, and the parser grabs its "did you mean" examples from it too, so the help, the error hints, and the parser stay in sync.
 """
 
-# (key, what it does, example sentences). the key matches the parser's clause
-# kinds; the first example of each is the one used in "did you mean" hints.
+# (key, what it does, example sentences). the key matches the parser's clause kinds; the first example of each is the one used in "did you mean" hints.
 PATTERNS = [
     ("fixed", "Add a fixed event", ["i have geometry class on monday at 9am for 2 hours"]),
     ("task", "Add a flexible task", ["gym 3 times", "study for 2 hours"]),
@@ -17,7 +14,7 @@ PATTERNS = [
 ]
 EXAMPLES = {key: examples[0] for key, _, examples in PATTERNS}
 
-# short notes printed under the table.
+# short notes printed right under the table.
 NOTES = [
     'join requests with commas or "and", for example:',
     "  gym 3 times, nothing after 9pm, gym preferably mornings",
@@ -27,7 +24,7 @@ NOTES = [
 ]
 
 
-# the table of patterns followed by the notes, as text.
+# builds the table of patterns followed by the notes, returned as text.
 def pattern_help():
     width = max(len(what) for _, what, _ in PATTERNS)
     rows = [f"  {what:<{width}}   {', '.join(examples)}" for _, what, examples in PATTERNS]
@@ -35,18 +32,14 @@ def pattern_help():
                       "", *NOTES])
 
 
-# the command-line help: the table, the notes and the typed commands.
+# builds the command-line help: the table, the notes, and the typed commands.
 def help_text():
     return pattern_help() + "\n\ncommands: show, reset, help, quit"
 
 
-# ---------------------------------------------------------------------------
-# everything below is only used by the window (gui.py). the command line help
-# above is unchanged.
-# ---------------------------------------------------------------------------
+# everything below is only used by the window (gui.py); the command line help above stays untouched.
 
-# two examples for every pattern, for the help window. the first one of each is
-# the same as in PATTERNS, so the two help texts always agree.
+# two examples for every pattern, used in the help window. the first one of each matches PATTERNS, so the two help texts never disagree.
 HELP_EXAMPLES = {
     "fixed": ["i have geometry class on monday at 9am for 2 hours",
               "i have lab on wednesday at 2pm"],
@@ -58,8 +51,7 @@ HELP_EXAMPLES = {
              "move gym from friday 7am to friday 5pm"],
 }
 
-# sentences with blanks for the template buttons. each blank is BLANK; the
-# window selects the first one so typing fills it in.
+# sentences with blanks for the template buttons. each blank is BLANK; the window selects the first one so typing fills it right in.
 BLANK = "___"
 TEMPLATES = {
     "fixed": f"i have {BLANK} class on {BLANK} at {BLANK} for {BLANK} hours",
@@ -97,14 +89,13 @@ CANNOT_UNDERSTAND = [
 ]
 
 
-# the always-visible panel: one example per pattern, then the short notes.
+# builds the always-visible panel: one example per pattern, followed by the short notes.
 def panel_text():
     rows = [f"{what}\n    {examples[0]}" for _, what, examples in PATTERNS]
     return "\n\n".join(rows) + "\n\n" + "\n".join(NOTES)
 
 
-# the full help window: every pattern with two examples, fixed vs flexible,
-# the 7am-10pm limit, and what it cannot understand.
+# builds the full help window: every pattern with two examples, fixed vs flexible, the 7am-10pm limit, and what it cant understand.
 def window_help():
     lines = ["what you can type (two examples for each):", ""]
     for key, what, _ in PATTERNS:

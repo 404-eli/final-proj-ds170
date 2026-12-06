@@ -1,23 +1,16 @@
-"""atesked command-line loop: type requests in plain english, get a schedule.
+"""atesked command-line loop: type requests in plain english and get a schedule.
 
-run from the project root:  python main.py
+run from the project root using python main.py:
+- <any request sentence>: add rules and re-plan, like "gym three times, nothing after 9pm, gym preferably mornings".
+- move geometry class from monday 9am to tuesday 3pm: move a fixed event or one session of a task.
+- show: print the current schedule again.
+- reset: forget every rule and start fresh.
+- help: show the table of sentence patterns.
+- quit: leave the program.
 
-commands:
-    <any request sentence>   add rules and re-plan, e.g.
-                             gym three times, nothing after 9pm, gym preferably mornings
-    move geometry class from monday 9am to tuesday 3pm
-                             move a fixed event or one session of a task
-    show                     print the current schedule again
-    reset                    forget every rule and start over
-    help                     show the table of sentence patterns
-    quit                     leave
+each request adds onto the rules from earlier requests, and the week gets planned again with a*. the previous schedule gets passed in, so moving stuff around costs extra and the grid marks what moved ([M]) or what is new ([N]).
 
-each request adds to the rules from earlier requests and the week is planned
-again with a*. the previous schedule is passed in, so moving something costs
-extra and the grid marks what moved ([M]) or is new ([N]).
-
-the planning step itself is planner.plan(), which gui.py uses too; this file
-only reads lines, calls it and prints the result.
+the actual planning step happens inside planner.plan(), which gui.py uses too; this file only reads lines, calls it, and prints the output.
 """
 
 from display import render_grid, render_stats
@@ -26,18 +19,17 @@ from planner import Outcome, Session, plan   # noqa: F401  (re-exported for gui.
 from search.problem import NODE_LIMIT
 
 
-# the grid and the stats line for a successful plan, as text.
+# builds the grid and the stats line for a successful plan, returned as text.
 def render_plan(session):
     grid = render_grid(session.fixed_events, session.blocks,
                        session.schedule, session.previous, session.moved_events)
     return grid + "\n\n" + render_stats(session.result)
 
 
-# handle one request sentence and return the text to print: plan() does the
-# work and this turns its outcome into text.
-#   parse error   a friendly message with the parser's "did you mean" hint
-#   refused       the rules that were understood (if any), then the reason
-#   ok            the rules that were understood, the grid and the stats
+# handles one request sentence and returns the text to print: plan() does the heavy lifting, and this turns its outcome into readable text:
+# - parse error: a friendly message with the parser's "did you mean" hint.
+# - refused: the rules that were understood (if any), followed by the reason why.
+# - ok: the rules that were understood, the grid, and the stats.
 def handle_request(session, line, node_limit=NODE_LIMIT):
     outcome = plan(session, line, node_limit)
     if outcome.kind == "parse_error":
@@ -52,8 +44,8 @@ def handle_request(session, line, node_limit=NODE_LIMIT):
     return understood + "\n\n" + render_plan(session)
 
 
-# handle one line typed by the user and return the text to print.
-# "quit" is handled by the loop in main(); everything else is here.
+# handles one line typed by the user and returns the text to print.
+# "quit" gets caught by the loop in main(); everything else goes right here.
 def handle(session, line):
     command = line.strip().lower()
     if not command:
@@ -70,7 +62,7 @@ def handle(session, line):
     return handle_request(session, line)
 
 
-# read lines until the user types quit (or closes the input).
+# keeps reading lines until the user types quit (or closes the input).
 def main():
     session = Session()
     print("atesked: weekly planner. type 'quit' to leave.\n")

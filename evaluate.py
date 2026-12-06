@@ -1,14 +1,11 @@
 """evaluation for atesked: runs every experiment, prints three tables and a summary.
 
-run from the project root:  python evaluate.py
+run from the project root using python evaluate.py:
+- table 1: parser vs keyword baseline on tests/parser_cases.py.
+- table 2: a*, ucs, and dfs on every week in tests/search_cases.py.
+- table 3: how a* and ucs scale from 2 to 8 flexible tasks.
 
-    table 1  parser vs keyword baseline on tests/parser_cases.py
-    table 2  a*, ucs and dfs on every week in tests/search_cases.py
-    table 3  how a* and ucs scale from 2 to 8 flexible tasks
-
-each table is printed and also saved as markdown in results/. random choices use
-the fixed SEED, so the weeks in table 3 are the same on every run (runtimes
-still vary a little from run to run).
+each table gets printed and also saved as markdown in results/. random choices use the fixed SEED, so the weeks in table 3 stay identical on every run (though runtimes still bounce around a bit).
 """
 
 import os
@@ -27,16 +24,16 @@ from tests.search_cases import CASES as SEARCH_CASES
 
 SEED = 170
 RESULTS_DIR = "results"
-SIZES = range(2, 9)          # numbers of flexible tasks in table 3
-SCALING_NODE_LIMIT = 50_000  # node limit for table 3 only (see scaling_table)
-RUNS_PER_SIZE = 3            # random weeks averaged for each size
-POPULAR_SLOTS = 6            # table 3: shared pool the tasks' preferred slots come from
-GOOD_SLOTS_PER_TASK = 2      # table 3: how many pool slots each task prefers
+SIZES = range(2, 9)          # numbers of flexible tasks in table 3.
+SCALING_NODE_LIMIT = 50_000  # node limit for table 3 only (check scaling_table).
+RUNS_PER_SIZE = 3            # random weeks averaged for each size.
+POPULAR_SLOTS = 6            # table 3: shared pool the tasks' preferred slots come from.
+GOOD_SLOTS_PER_TASK = 2      # table 3: how many pool slots each task prefers.
 
 
-# --------------------------------------------------------------- formatting
+# formatting:
 
-# a markdown table from a header row and a list of rows (all cells are text).
+# builds a markdown table from a header row and a list of rows (all cells are text).
 def markdown_table(headers, rows):
     lines = ["| " + " | ".join(headers) + " |",
              "|" + "|".join("---" for _ in headers) + "|"]
@@ -44,12 +41,12 @@ def markdown_table(headers, rows):
     return "\n".join(lines)
 
 
-# "n/total (p%)" for a count out of a total.
+# formats "n/total (p%)" for a count out of a total.
 def fraction(count, total):
     return f"{count}/{total} ({100 * count / total:.0f}%)" if total else "n/a"
 
 
-# print a titled block and save the same text to results/<filename>.
+# prints a titled block and saves the exact same text to results/<filename>.
 def show_and_save(filename, title, body):
     text = f"### {title}\n\n{body}\n"
     print(text)
@@ -57,11 +54,9 @@ def show_and_save(filename, title, body):
         f.write(text)
 
 
-# --------------------------------------------------------- table 1: parser
+# table 1: parser
 
-# run a parser on a sentence. returns the list of rules, or None when the
-# sentence was rejected: the real parser rejects by raising ParseError; the
-# baseline never raises, so for it "rejected" means it found no rules at all.
+# runs a parser on a sentence and returns the list of rules, or None when it gets rejected: the real parser rejects by raising ParseError; the baseline never raises anything, so for it "rejected" means it found zero rules.
 def attempt(parse_fn, text):
     try:
         rules = parse_fn(text)
@@ -70,8 +65,7 @@ def attempt(parse_fn, text):
     return rules or None
 
 
-# how many of the expected rules appear in what the parser returned (each
-# returned rule can be used once).
+# counts how many of the expected rules show up in what the parser returned (each returned rule only counts once).
 def rules_found(expected, got):
     remaining = list(got)
     found = 0
@@ -82,11 +76,11 @@ def rules_found(expected, got):
     return found
 
 
-# score one parser on every case:
-#   sentences fully correct  = the returned rules equal the expected rules exactly
-#   rules extracted correctly = expected rules that were returned (over all sentences)
-#   rejects correctly rejected = reject sentences that were refused
-# also returns the sentences it got wrong, for the note under the table.
+# scores one parser on every test case:
+# - sentences fully correct: returned rules match the expected rules completely.
+# - rules extracted correctly: expected rules that actually made it back (across all sentences).
+# - rejects correctly rejected: bad sentences that got properly refused.
+# also returns the sentences it messed up, for the note under the table.
 def score_parser(parse_fn):
     full = rules_ok = rules_total = rejected_ok = 0
     accepted = rejects = 0
@@ -130,10 +124,9 @@ def parser_table():
     return real, baseline
 
 
-# --------------------------------------------------------- table 2: search
+# table 2: search
 
-# solve one problem with a*, ucs and dfs. runtime for a* includes building its
-# heuristic. returns {"astar": result, "ucs": result, "dfs": result}.
+# solves one problem with a*, ucs, and dfs. runtime for a* includes building its heuristic. returns {"astar": result, "ucs": result, "dfs": result}.
 def solve_three(problem, node_limit=NODE_LIMIT):
     start = time.perf_counter()
     result = astar(problem, make_heuristic(problem), node_limit)
@@ -142,13 +135,13 @@ def solve_three(problem, node_limit=NODE_LIMIT):
             "dfs": dfs(problem, node_limit)}
 
 
-# "cost / nodes expanded / runtime" for one result ("-" when there is no cost).
+# formats "cost / nodes expanded / runtime" for one result ("-" when there is no cost).
 def cell(result):
     cost = "-" if result.cost is None else result.cost
     return f"{cost} / {result.nodes_expanded} / {1000 * result.runtime_seconds:.2f} ms"
 
 
-# a* and ucs agree when they end in the same status with the same cost.
+# checks if a* and ucs agree, meaning they end in the exact same status with the same cost.
 def same_answer(a, u):
     return a.status == u.status and a.cost == u.cost
 
@@ -169,13 +162,10 @@ def search_table():
     return results
 
 
-# ------------------------------------------------------- table 3: scaling
+# table 3: scaling
 
-# a random week of n one-session tasks, each with one random preference.
-# every task prefers GOOD_SLOTS_PER_TASK slots taken from one shared pool of
-# POPULAR_SLOTS slots, with a random penalty of 1-3. because the pool is small,
-# tasks compete for the same slots and the more tasks there are, the more a*
-# has to search. the rng makes the week repeatable.
+# generates a random week of n one-session tasks, each with one random preference.
+# every task prefers GOOD_SLOTS_PER_TASK slots picked from one shared pool of POPULAR_SLOTS slots, with a random penalty of 1-3. since the pool is small, tasks fight over the same slots, so adding more tasks makes a* work way harder. the rng keeps the week repeatable.
 def random_week(n, rng):
     pool = rng.sample(range(NUM_SLOTS), POPULAR_SLOTS)
     tasks = [Task(f"task{i + 1}") for i in range(n)]
@@ -184,7 +174,7 @@ def random_week(n, rng):
     return tasks, prefs
 
 
-# "ok" if every run finished, otherwise how many hit the node limit.
+# returns "ok" if every run finished, otherwise shows how many hit the node limit.
 def run_status(results):
     limits = sum(1 for r in results if r.status == "limit")
     return "ok" if limits == 0 else f"limit hit in {limits}/{len(results)} runs"
@@ -194,10 +184,7 @@ def average(values):
     return sum(values) / len(values)
 
 
-# the node limit here is SCALING_NODE_LIMIT (50,000), lower than the 200,000
-# used everywhere else. every node costs about half a millisecond, so a run that
-# hits 200,000 takes one to two minutes and the hard weeks would make the whole
-# script take around ten minutes. the table says which limit was used.
+# the node limit here is SCALING_NODE_LIMIT (50,000), lower than the 200,000 used everywhere else. each node costs around half a millisecond, so a run hitting 200,000 takes one to two minutes and the harder weeks would drag the whole script out to ten minutes. the table notes which limit was used.
 def scaling_table():
     rows, data = [], {}
     for n in SIZES:
@@ -225,9 +212,9 @@ def scaling_table():
     return data
 
 
-# ------------------------------------------------------------------ summary
+# summary:
 
-# a short plain-text summary of the three tables, also saved to results/.
+# builds a short plain-text summary of all three tables, also saved to results/.
 def summary(search_results, scaling):
     lines = []
 
