@@ -64,3 +64,11 @@ def astar(problem, heuristic, node_limit=NODE_LIMIT):
                 heapq.heappush(frontier, (new_g + h, -nxt[0], counter, new_g, nxt))
 
     return make_result("impossible", problem, None, None, expanded, generated, start_time)
+
+
+
+# References:
+# Russell, S. J., & Norvig, P. (2021). Artificial Intelligence: A Modern Approach (4th ed.). Pearson.
+# https://www.amazon.com/Artificial-Intelligence-A-Modern-Approach/dp/0134610997
+# and
+# Kumar, R. (2024, November 7). The A* Algorithm: A complete guide. DataCamp. https://www.datacamp.com/tutorial/a-star-algorithm

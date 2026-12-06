@@ -9,7 +9,7 @@ from search.problem import NODE_LIMIT, initial_state, is_goal, make_result, succ
 # this is the basic baseline it stops at the very first full schedule it sees
 # which follows all the hard rules but is usually NOT the cheapest one at all
 #
-# how it works
+# process
 #   1. if a task has an empty domain already return impossible right away
 #   2. keep a stack of state and cost so far and pop whatever is on top
 #   3. if its a goal return it otherwise expand it and push the children
