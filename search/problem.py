@@ -98,3 +98,83 @@ def build_problem(tasks, fixed_events=(), blocks=(), preferences=(),
                 cost += move_penalty
             domain.append(start)
             costs[start] = cost
+        domains.append(tuple(domain))
+        step_costs.append(costs)
+    impossible = is_impossible(copies, domains)
+
+    blocked = []
+    for pin in pins:
+        if pin.copy_index is None:
+            raise ValueError(f"pin for {pin.task_name} has no copy number")
+        k = next((i for i, c in enumerate(copies)
+                  if c.task_name == pin.task_name and c.number == pin.copy_index), None)
+        if k is None:
+            continue
+        domains[k] = tuple(s for s in domains[k] if s in pin.slots)
+        step_costs[k] = {s: step_costs[k][s] for s in domains[k]}
+        if not domains[k]:
+            blocked.append(pin)
+            impossible = True
+    return Problem(copies, domains, step_costs, adjacent_penalty, impossible, blocked)
+
+
+# the state before anything is placed: copy 0 is next, nothing placed, no slots taken.
+def initial_state():
+    return (0, (), 0)
+
+
+# a state is a goal once every copy has been placed.
+def is_goal(problem, state):
+    return state[0] == len(problem.copies)
+
+
+# list the states reachable by placing the next copy, with the cost of each move.
+# for every start slot in the next copy's domain:
+#   - skip it if its bits overlap a slot already taken (mask & bits != 0)
+#   - skip it if the previous copy of the same task starts at or after it.
+#     copies of one task are interchangeable, so this forces them into
+#     increasing start order and avoids searching the same schedule twice.
+#   - skip it if it is on the same day as the previous copy of the same task,
+#     so a repeated task never lands twice in one day. (starts increase, so
+#     checking only the previous copy keeps every copy on its own day.)
+# the cost of a move is the table cost plus ADJACENT_DAY_PENALTY when the
+# previous copy of the same task is on the day right before.
+# the new state is (k + 1, placements + (start,), mask | bits).
+def successors(problem, state):
+    k, placements, mask = state
+    copy = problem.copies[k]
+    prev_day = None
+    if k > 0 and problem.copies[k - 1].task_name == copy.task_name:
+        prev_day = day_of(placements[k - 1])
+    result = []
+    for start in problem.domains[k]:
+        step = problem.step_costs[k][start]
+        if prev_day is not None:
+            day = day_of(start)
+            if day <= prev_day:
+                continue
+            if day == prev_day + 1:
+                step += problem.adjacent_penalty
+        bits = task_bits(start, copy.duration)
+        if mask & bits:
+            continue
+        result.append(((k + 1, placements + (start,), mask | bits), step))
+    return result
+
+
+# convert a goal state's placements into the {copy: start_slot} dict that the
+# display code and later re-planning use.
+def schedule_of(problem, state):
+    return dict(zip(problem.copies, state[1]))
+
+
+# build a SearchResult, filling in the schedule and cost only when status is "ok".
+def make_result(status, problem, state, cost, expanded, generated, start_time):
+    return SearchResult(
+        status=status,
+        schedule=schedule_of(problem, state) if status == "ok" else None,
+        cost=cost if status == "ok" else None,
+        nodes_expanded=expanded,
+        nodes_generated=generated,
+        runtime_seconds=time.perf_counter() - start_time,
+    )

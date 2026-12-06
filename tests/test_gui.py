@@ -9,7 +9,8 @@ import tkinter as tk
 import unittest
 
 import gui
-from gui import COLORS, ERROR_COLOR, App
+from gui import COLORS, ERROR_COLOR, HINTS, LOCK, App
+from help_text import BLANK, HELP_EXAMPLES, NOTES, PATTERNS, TEMPLATES
 from model import DAY_NAMES, to_slot
 
 DEMO = ["i have class on monday at 9am for 2 hours",
@@ -68,7 +69,8 @@ class TestWindow(GuiCase):
 class TestDemoInputs(GuiCase):
     def test_fixed_event_is_grey_with_zero_cost(self):
         self.send(DEMO[0])
-        self.assertEqual((self.color(0, 9), self.text(0, 9)), (COLORS["[F]"], "class"))
+        self.assertEqual((self.color(0, 9), self.text(0, 9)),
+                         (COLORS["[F]"], f"{LOCK} class"))     # grey with a lock
         self.assertEqual(self.color(0, 10), COLORS["[F]"])         # 2 hours long
         self.assertEqual(self.color(0, 11), "white")
         self.assertIn("cost: 0   nodes expanded: 0", self.status())
@@ -200,6 +202,146 @@ class TestButtons(GuiCase):
         self.assertIn("move geometry class from monday 9am to tuesday 3pm", content)
         self.assertIn("gym 3 times, nothing after 9pm", content)
         self.assertNotIn("commands:", content)
+
+
+class TestHintAndTemplates(GuiCase):
+    def hint(self):
+        return self.app.hint.cget("text")
+
+    def selected(self):
+        entry = self.app.entry
+        return entry.selection_get() if entry.selection_present() else ""
+
+    def test_starts_with_a_try_this_hint(self):
+        self.assertEqual(self.hint(), f"Try this: {HINTS[0]}")
+
+    def test_a_good_request_moves_the_hint_on_and_reset_puts_it_back(self):
+        self.send("gym 3 times")
+        self.assertEqual(self.hint(), f"Try this: {HINTS[1]}")
+        self.app.reset()
+        self.assertEqual(self.hint(), f"Try this: {HINTS[0]}")
+
+    def test_a_parse_error_shows_the_did_you_mean_example_as_the_hint(self):
+        self.send("gym move tuesday 12pm")
+        self.assertEqual(self.hint(),
+                         'Try this: "move geometry class from monday 9am to tuesday 3pm"')
+
+    def test_a_refusal_leaves_the_hint_alone(self):
+        before = self.hint()
+        self.send("gym 8 times")
+        self.assertEqual(self.hint(), before)
+
+    def test_template_buttons_exist_and_only_fill_the_box(self):
+        buttons = [w.cget("text") for f in self.root.winfo_children()
+                   for w in f.winfo_children() if isinstance(w, tk.Button)]
+        for text in ("+ Fixed event", "+ Flexible task", "Move"):
+            self.assertIn(text, buttons)
+
+    def test_each_template_fills_the_box_selects_the_first_blank_and_sends_nothing(self):
+        for key, template in TEMPLATES.items():
+            with self.subTest(key=key):
+                self.app.fill_template(key)
+                self.assertEqual(self.app.entry.get(), template)
+                self.assertEqual(self.selected(), BLANK)
+                self.assertEqual(self.app.entry.index("sel.first"), template.index(BLANK))
+                self.assertEqual(self.app.session.fixed_events, [])
+                self.assertEqual(self.app.session.tasks, {})
+                self.assertTrue(all(c.cget("bg") == "white" for c in self.app.cells.values()))
+
+    def test_the_fixed_template_matches_the_plan_example(self):
+        self.assertEqual(TEMPLATES["fixed"], "i have ___ class on ___ at ___ for ___ hours")
+
+    def test_typing_over_the_selected_blank_and_pressing_tab_selects_the_next_one(self):
+        self.app.fill_template("fixed")
+        self.app.entry.delete("sel.first", "sel.last")
+        self.app.entry.insert("insert", "geometry")
+        self.assertEqual(self.app.next_blank(), "break")
+        self.assertEqual(self.selected(), BLANK)
+        self.assertGreater(self.app.entry.index("sel.first"), len("i have geometry class on"))
+
+    def test_tab_with_no_blank_left_does_nothing_special(self):
+        self.app.entry.insert(0, "gym 3 times")
+        self.assertIsNone(self.app.next_blank())
+
+    def test_a_template_with_blanks_is_not_sent(self):
+        self.app.fill_template("fixed")
+        self.app.send()
+        self.assertTrue(self.is_error())
+        self.assertIn("fill in the blanks", self.status())
+        self.assertEqual(self.app.entry.get(), TEMPLATES["fixed"])
+        self.assertEqual(self.app.session.fixed_events, [])
+
+    def test_a_completed_template_is_planned(self):
+        self.app.fill_template("fixed")
+        self.app.entry.delete(0, "end")
+        self.app.entry.insert(0, "i have geometry class on monday at 9am for 2 hours")
+        self.app.send()
+        self.assertEqual(self.color(0, 9), COLORS["[F]"])
+
+    def test_filling_the_task_and_move_templates_gives_sentences_that_plan(self):
+        self.send("i have lab on monday at 9am for 2 hours")
+        for key, filled in (("task", "gym 3 times for 1 hours"),
+                            ("move", "move lab from monday 9am to tuesday 3pm")):
+            self.app.fill_template(key)
+            self.app.entry.delete(0, "end")
+            self.app.entry.insert(0, filled)
+            self.app.send()
+            self.assertFalse(self.is_error(), self.status())
+
+
+class TestHelpPanel(GuiCase):
+    def panel(self):
+        return self.app.help_panel.get("1.0", "end")
+
+    def test_the_left_panel_is_always_visible_and_has_one_example_per_pattern(self):
+        self.assertTrue(self.app.help_panel.winfo_exists())
+        for _, what, examples in PATTERNS:
+            self.assertIn(what, self.panel())
+            self.assertIn(examples[0], self.panel())
+
+    def test_the_left_panel_has_the_short_notes(self):
+        for note in NOTES:
+            self.assertIn(note, self.panel())
+        self.assertIn("7am to 10pm", self.panel())
+        self.assertIn("fixed events only move", self.panel())
+
+    def test_the_left_panel_is_read_only(self):
+        self.assertEqual(str(self.app.help_panel.cget("state")), "disabled")
+
+    def test_the_full_help_window_has_the_rules(self):
+        self.app.show_help()
+        window = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+        text = next(w for w in window.winfo_children() if isinstance(w, tk.Text))
+        content = text.get("1.0", "end")
+        for key, _, _ in PATTERNS:
+            for example in HELP_EXAMPLES[key]:
+                self.assertIn(example, content)
+        for heading in ("fixed events and flexible tasks:", "the day:",
+                        "what AteSked can't understand:"):
+            self.assertIn(heading, content)
+        self.assertIn("7am to 10pm", content)
+        self.assertIn("never moves it", content)
+
+
+class TestLock(GuiCase):
+    def test_only_fixed_cells_have_a_lock(self):
+        for line in ("i have class on monday at 9am for 2 hours", "gym 3 times",
+                     "nothing after 9pm"):
+            self.send(line)
+        for slot, cell in self.app.cells.items():
+            self.assertEqual(LOCK in cell.cget("text"), cell.cget("bg") == COLORS["[F]"])
+        self.assertTrue(self.text(0, 9).startswith(LOCK))
+        self.assertEqual(self.text(2, 7), "gym")             # a flexible task has no lock
+
+    def test_the_legend_shows_the_lock_on_the_fixed_swatch(self):
+        legend_text = []
+        def walk(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Label):
+                    legend_text.append(child.cget("text"))
+                walk(child)
+        walk(self.root)
+        self.assertIn(f"{LOCK} fixed", legend_text)
 
 
 if __name__ == "__main__":

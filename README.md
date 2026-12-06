@@ -9,7 +9,7 @@ finds the schedule with the lowest total penalty. Each new request is added to t
 earlier ones and the week is planned again, with a small extra cost for moving
 things, so the schedule changes as little as possible. Moved items are marked `[M]`
 and new ones `[N]` on the grid. There are two front ends that share the same planner:
-a terminal loop (`main.py`) and a small window (`gui.py`). The project was built for
+a terminal loop (`main.py`) and a window (`gui.py`). The project was built for
 the Intro to AI course (DS 170) and uses only the Python standard library: no search,
 scheduling or NLP libraries, and no machine learning.
 
@@ -20,10 +20,10 @@ scheduling or NLP libraries, and no machine learning.
 
 ```
 python main.py        # the planner in the terminal (type "help" for examples, "quit" to leave)
-python gui.py         # the same planner in a small window (see "GUI" below)
+python gui.py         # the same planner in a window (see "GUI" below)
 python evaluate.py    # runs all experiments, prints three tables and a summary,
                       # saves them in results/ (takes about 3 minutes)
-python -m unittest    # all tests (248)
+python -m unittest    # all tests (274)
 python demo.py        # a short hard-coded demo, no typing needed
 ```
 
@@ -272,27 +272,57 @@ type 'help' to see everything I understand.
 
 ## GUI
 
+Open it from the project root, the same folder as `main.py`:
+
 ```
 python gui.py
 ```
 
-A small window built with tkinter, which is part of Python, so there is nothing to
+A window built with tkinter, which is part of Python, so there is nothing to
 install. (On some Linux systems tkinter is a separate package, for example
 `python3-tk`.) It is only another front end: it calls the same `planner.plan()` as
 `main.py`, so the parser, the search and the results are the same. Type the six
-inputs from the example session to see the same plans.
+inputs from the example session to see the same plans, with the same costs and
+node counts. Nothing needs the terminal: all the instructions are inside the window.
+It is about 1200 x 500 pixels.
 
 ![AteSked window](docs/gui.png)
 <!-- screenshot placeholder: run python gui.py, type the example session, save a
      screenshot as docs/gui.png -->
 
+```
+ [ text box ........................................ ] [Send] [Reset] [Help]
+ Try this: gym 3 times
+ fill in a sentence: [+ Fixed event] [+ Flexible task] [Move]
+ +- How to talk to AteSked -+  Mon Tue Wed Thu Fri Sat Sun  +- Understood -+
+ | Add a fixed event        |  7am  .. the week grid ..     | fixed event:  |
+ |    i have geometry ...   |  ...                          | geometry ...  |
+ | ...                      |  legend: fixed new moved ...  |               |
+ +--------------------------+                               +---------------+
+ cost: 0   nodes expanded: 3   runtime: 0.0007s
+```
+
 - **Top:** a text box with Send (Enter also sends), Reset and Help. Reset forgets
-  every rule. Help opens a window with the pattern table and the notes above.
+  every rule. Help opens a second window with every pattern and two examples of
+  each, the fixed vs flexible explanation, the 7am to 10pm limit and a short list of
+  what AteSked cannot understand.
+- **"Try this" hint:** one line under the text box. It starts with an example
+  sentence and shows a different pattern after each request that works. After a
+  sentence that cannot be parsed it shows the "Did you mean" example instead.
+- **Template buttons:** `+ Fixed event`, `+ Flexible task` and `Move`. Each only puts
+  a sentence with blanks into the text box and selects the first blank, for example
+  `i have ___ class on ___ at ___ for ___ hours`. Type over the blank, press Tab to
+  jump to the next one, then press Send. A button never sends anything by itself, and
+  a sentence that still has blanks is not sent (the status line says to fill them in).
+  A template replaces what is in the box.
+- **Left, "How to talk to AteSked":** always visible. The pattern table with one
+  example per row, then the short notes: join requests with commas or "and", the
+  7am to 10pm day, and fixed events vs flexible tasks.
 - **Middle:** the week, Mon to Sun by 7am to 9pm, with a color legend underneath.
-  Grey is a fixed event, green is new, orange is moved (a moved fixed event too),
-  light red with an `x` is blocked, white is empty. A task that did not move this
-  round is pale blue so it stands out from an empty slot (the text grid leaves
-  these unmarked).
+  Grey with a lock is a fixed event, green is new, orange is moved (a moved fixed
+  event too), light red with an `x` is blocked, white is empty. A task that did not
+  move this round is pale blue so it stands out from an empty slot (the text grid
+  leaves these unmarked).
 - **Right:** "Understood" lists the labelled rules found in your last request.
 - **Bottom:** cost, nodes expanded and runtime. If the request could not be applied,
   the reason is shown here in red: a parse error with its "Did you mean" hint, a
@@ -373,7 +403,8 @@ main.py              the terminal loop (python main.py): reads lines, calls plan
 gui.py               the tkinter window (python gui.py): only draws, plans through planner.plan()
 planner.py           plan(session, line): the planning step both front ends share. It applies
                      the rules, protects fixed events, handles moves, runs A*
-help_text.py         the pattern table, notes and help text (shared by terminal, errors, window)
+help_text.py         the pattern table, notes and help text (shared by terminal, errors, window),
+                     plus the window's templates, example lists and full help
 model.py             slots, time helpers, and the rule types
                      (FixedEvent, Block, Reject, Task, Preference, Pin, Move, Copy)
 display.py           prints the week grid, the stats line, and describes rules in words
@@ -391,7 +422,8 @@ search/
   dfs.py             depth-first search (first schedule found)
 tests/
   test_*.py          unit tests for every module (test_planner.py covers fixed events
-                     and moves, test_gui.py drives the real window)
+                     and moves, test_gui.py drives the real window, test_help_text.py
+                     checks every help example parses)
   parser_cases.py    64 sentences with expected rules (21 must be rejected)
   search_cases.py    19 hand-made weeks (light, packed, clash, repeated, re-plan,
                      move, impossible)
@@ -511,5 +543,6 @@ reported as a limit hit, and its nodes and time are those spent before stopping.
   gaps are worth knowing about: extra words after a task name become part of the
   name, and a name cannot contain a grammar word such as `to`, `from` or `move`.
 - **Single user, plain interface.** There is no saving between runs and no calendar
-  import. The terminal output is plain text and the window is a simple tkinter one,
-  with no buttons that fill in sentences for you: every request is typed.
+  import. The terminal output is plain text and the window uses only default
+  tkinter widgets. Its template buttons only fill the text box, so every request is
+  still typed and sent by you. There is no dragging of items on the grid.
