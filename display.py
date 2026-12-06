@@ -160,5 +160,54 @@ def format_days(days):
     return ", ".join(pieces)
 
 
-# turns a set of slots into text, like "Mon-Fri 9pm-10pm" or "Tue 7am-12pm":
-# collects the hours used on each day, turns them into runs, then groups days that share identical runs so "every day 9pm-10pm" stays one
+# a set of slots as text, e.g. "Mon-Fri 9pm-10pm" or "Tue 7am-12pm".
+# steps: collect the hours used on each day, turn them into runs, then group
+# days that have identical runs so "every day 9pm-10pm" is one phrase and not
+# seven.
+def describe_slots(slots):
+    hours_by_day = {}
+    for slot in slots:
+        day, hour = from_slot(slot)
+        hours_by_day.setdefault(day, []).append(hour)
+    groups = {}
+    for day, hours in hours_by_day.items():
+        groups.setdefault(tuple(hour_runs(hours)), []).append(day)
+    parts = []
+    for runs, days in groups.items():
+        if runs == ((FIRST_HOUR, FIRST_HOUR + HOURS_PER_DAY),):
+            when = "all day"
+        else:
+            when = ", ".join(f"{hour_label(a)}-{hour_label(b)}" for a, b in runs)
+        parts.append(f"{format_days(days)} {when}")
+    return "; ".join(parts) if parts else "no hours at all"
+
+
+# a day and hour as "Mon 9am", for the move sentences.
+def day_time_text(day, hour):
+    return f"{DAY_NAMES[day]} {hour_label(hour)}"
+
+
+# one rule as a short labelled sentence for the "understood" list. every rule
+# starts with its label: fixed event, flexible task, block, preference, reject
+# or move. Reject is checked before Block because it is a kind of Block.
+def describe_rule(rule):
+    if isinstance(rule, Task):
+        times = "once" if rule.count == 1 else f"{rule.count} times"
+        hours = "1 hour" if rule.duration == 1 else f"{rule.duration} hours"
+        return f"flexible task: {rule.name}, {times}, {hours} each"
+    if isinstance(rule, Reject):
+        return f"reject: {describe_slots(rule.slots)}"
+    if isinstance(rule, Block):
+        return f"block: {describe_slots(rule.slots)}"
+    if isinstance(rule, Preference):
+        return (f"preference: {rule.task_name} preferably {describe_slots(rule.good_slots)}"
+                f" (penalty {rule.penalty} otherwise)")
+    if isinstance(rule, Move):
+        length = "" if rule.duration is None else f", for {rule.duration} hours"
+        return (f"move: {rule.name} from {day_time_text(rule.from_day, rule.from_hour)} "
+                f"to {day_time_text(rule.to_day, rule.to_hour)}{length}")
+    if isinstance(rule, Pin):
+        return f"move: one {rule.task_name} session to {describe_slots(rule.slots)}"
+    if isinstance(rule, FixedEvent):
+        return f"fixed event: {rule.name}, {describe_slots(rule.slots)}"
+    return str(rule)
