@@ -5,8 +5,8 @@ import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 
-from display import (describe_rule, describe_slots, hour_label, print_schedule,
-                     render_grid, render_stats)
+from display import (build_marks, describe_rule, describe_slots, hour_label,
+                     print_schedule, render_grid, render_stats)
 from model import Block, Copy, FixedEvent, Pin, Preference, Task, hour_range, to_slot
 
 
@@ -53,6 +53,18 @@ class TestDisplay(unittest.TestCase):
         new = {self.gym: to_slot(1, 8), self.study: to_slot(0, 13)}
         text = render_grid([], [], new, old)
         self.assertIn("[N] Study", text)
+
+    def test_build_marks_gives_the_mark_and_name_for_each_slot(self):
+        old = {self.gym: to_slot(1, 8)}
+        new = {self.gym: to_slot(2, 8), self.study: to_slot(0, 13)}
+        marks = build_marks(self.fixed, self.blocks, new, old)
+        self.assertEqual(marks[to_slot(0, 9)], ("[F]", "Class"))
+        self.assertEqual(marks[to_slot(2, 8)], ("[M]", "Gym"))
+        self.assertEqual(marks[to_slot(0, 13)], ("[N]", "Study"))
+        self.assertEqual(marks[to_slot(2, 19)], ("x", ""))
+        self.assertNotIn(to_slot(3, 8), marks)         # empty slots are absent
+        same = build_marks([], [], {self.gym: to_slot(1, 8)}, old)
+        self.assertEqual(same[to_slot(1, 8)], ("", "Gym"))
 
     def test_fixed_wins_over_block(self):
         slot_day, hour = 0, 9

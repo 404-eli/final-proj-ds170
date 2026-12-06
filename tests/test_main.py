@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from main import Session, handle, handle_request, help_text, main
+from main import Session, handle, handle_request, help_text, main, pattern_help, plan
 from model import Task, day_of, to_slot
 
 FIRST = "gym three times, nothing after 9pm, gym preferably mornings"
@@ -234,6 +234,52 @@ class TestFriendlyFailures(unittest.TestCase):
         self.assertIn("not applied", out)
         self.assertEqual(session.tasks, {})
         self.assertIsNone(session.schedule)
+
+
+class TestPlan(unittest.TestCase):
+    """plan() is the step main.py and gui.py share: it returns data, not text."""
+
+    def test_ok_outcome_lists_the_rules_and_updates_the_session(self):
+        session = Session()
+        outcome = plan(session, "gym 3 times, nothing after 9pm")
+        self.assertEqual(outcome.kind, "ok")
+        self.assertEqual(outcome.understood, ["task: gym, 3 times, 1 hour each",
+                                              "block (nothing scheduled): every day 9pm-10pm"])
+        self.assertEqual(outcome.message, "")
+        self.assertEqual(session.result.status, "ok")
+        self.assertEqual(len(session.schedule), 3)
+
+    def test_parse_error_outcome_keeps_the_hint_and_changes_nothing(self):
+        session = Session()
+        outcome = plan(session, "gym move tuesday 12pm")
+        self.assertEqual(outcome.kind, "parse_error")
+        self.assertEqual(outcome.understood, [])
+        self.assertIn("Did you mean", outcome.message)
+        self.assertIsNone(session.schedule)
+
+    def test_refused_outcomes_say_why_and_change_nothing(self):
+        session = Session()
+        plan(session, "gym 3 times")
+        schedule = dict(session.schedule)
+        for line, text in [("move study to tuesday 12pm", "there is no task called 'study'"),
+                           ("gym 8 times", "no schedule can satisfy"),
+                           ("nothing monday, move gym to monday 12pm", "cannot go at")]:
+            with self.subTest(line=line):
+                outcome = plan(session, line)
+                self.assertEqual(outcome.kind, "refused")
+                self.assertIn(text, outcome.message)
+                self.assertTrue(outcome.understood)
+                self.assertEqual(session.schedule, schedule)
+
+    def test_search_limit_is_a_refused_outcome(self):
+        outcome = plan(Session(), "gym three times, study 2 times", node_limit=1)
+        self.assertEqual(outcome.kind, "refused")
+        self.assertIn("search limit reached", outcome.message)
+
+    def test_pattern_help_is_the_table_without_the_typed_commands(self):
+        self.assertIn("move gym to tuesday 12pm", pattern_help())
+        self.assertNotIn("commands:", pattern_help())
+        self.assertEqual(help_text(), pattern_help() + "\n\ncommands: show, reset, help, quit")
 
 
 if __name__ == "__main__":

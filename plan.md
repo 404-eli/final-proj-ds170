@@ -217,13 +217,36 @@ Write `README.md` with:
 Claude Code only helps: list the key numbers from `results/` that the report
 needs, and explain any result I ask about. I write the report myself.
 
-## Phase E — Optional website (only if A–D are done)
+## Phase E — Optional simple GUI (only if A–D are done, ~2–3 h)
 
-Add an `api/` folder with a FastAPI server that calls the same `plan()`
-function as `main.py` (one endpoint: `POST /plan` with the text and previous
-schedule, returning rules, schedule, and stats as JSON), and a separate
-Next.js app that shows a chat box and a weekly calendar. FastAPI and Next.js
-stay outside the core folders; the parser and search do not change.
+A small desktop window built with Tkinter (part of Python's standard library,
+no installs). It is only a new front end: it calls the same planning function
+that `main.py` uses. The parser and search do not change.
+
+1. If `main.py` mixes the planning logic with printing, first move the logic
+   into one function, e.g. `plan(text, state) -> result`, that both `main.py`
+   and the GUI call. `main.py` must behave exactly as before.
+2. Create `gui.py` (run with `python gui.py`) with:
+   - **Top:** a text box and a "Send" button (Enter also sends), plus "Reset"
+     and "Help" buttons. Help shows the same pattern table as the
+     command-line `help`.
+   - **Middle:** the week as a grid: 7 columns (Mon–Sun) × 15 rows
+     (7 AM–9 PM). Each cell shows the item name. Colors: fixed = grey,
+     new = green, moved = orange, blocked = light red with "x", empty = white.
+     Add a small color legend.
+   - **Right side:** "Understood" panel listing the parsed rules of the last
+     request.
+   - **Bottom:** status line with cost, nodes expanded, and runtime, or the
+     error message (parse error with its "Did you mean" hint, impossible, or
+     search limit) shown in red.
+3. Keep it plain: default Tkinter widgets, one window, no images, no extra
+   libraries.
+4. Add a short "GUI" section to the README with the run command and a
+   screenshot placeholder.
+
+**Done when:** `python gui.py` opens the window, the four demo inputs plus
+"gym 3 times" and "move gym to tuesday 12pm" show the right colors and
+numbers, `main.py` still works, and all tests pass.
 
 ## Reference example (for tests)
 

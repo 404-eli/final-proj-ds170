@@ -23,6 +23,7 @@ from model import (DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, Block,
 CELL_WIDTH = 11       # characters per day column: "[N] " mark, up to 6 name letters, 1 gap
 NAME_WIDTH = CELL_WIDTH - 5
 LABEL_WIDTH = 5       # characters for the hour label column ("12pm ")
+BLOCKED_MARK = "x"    # the mark of a blocked slot (it has no name)
 
 
 # turn a clock hour (7..21) into a short label such as "7am" or "12pm".
@@ -50,24 +51,36 @@ def copy_mark(copy, start, old_placements):
     return "[M]" if old_placements[copy] != start else ""
 
 
-# fill a dict {slot: cell_text} for every occupied or blocked slot.
+# fill a dict {slot: (mark, name)} for every occupied or blocked slot.
+# the mark is "[F]", "[N]", "[M]", "" (unchanged) or "x" (blocked, no name).
 # the layers are written from lowest to highest priority so a later layer
 # overwrites an earlier one on overlap:
 #   1. blocked slots ("x")
 #   2. placed task copies (a task of duration d fills slots start .. start+d-1)
 #   3. fixed events, which win over everything because they cannot move
-def build_cells(fixed_events, blocks, placements, old_placements):
-    cells = {}
+# the text grid and the gui both read this, so they always agree.
+def build_marks(fixed_events, blocks, placements, old_placements):
+    marks = {}
     for block in blocks:
         for slot in block.slots:
-            cells[slot] = "x".ljust(CELL_WIDTH)
+            marks[slot] = (BLOCKED_MARK, "")
     for copy, start in placements.items():
         mark = copy_mark(copy, start, old_placements)
         for slot in range(start, start + copy.duration):
-            cells[slot] = make_cell(mark, copy.task_name)
+            marks[slot] = (mark, copy.task_name)
     for event in fixed_events:
         for slot in event.slots:
-            cells[slot] = make_cell("[F]", event.name)
+            marks[slot] = ("[F]", event.name)
+    return marks
+
+
+# the same layers as text: {slot: cell_text}, each padded to CELL_WIDTH.
+def build_cells(fixed_events, blocks, placements, old_placements):
+    cells = {}
+    marks = build_marks(fixed_events, blocks, placements, old_placements)
+    for slot, (mark, name) in marks.items():
+        cells[slot] = (BLOCKED_MARK.ljust(CELL_WIDTH) if mark == BLOCKED_MARK
+                       else make_cell(mark, name))
     return cells
 
 

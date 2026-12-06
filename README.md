@@ -18,9 +18,10 @@ standard library: no search, scheduling or NLP libraries, and no machine learnin
 
 ```
 python main.py        # the planner (type "help" for examples, "quit" to leave)
+python gui.py         # the same planner in a small window (see "GUI" below)
 python evaluate.py    # runs all experiments, prints three tables and a summary,
                       # saves them in results/ (takes about 3 minutes)
-python -m unittest    # all tests (160)
+python -m unittest    # all tests (181)
 python demo.py        # a short hard-coded demo, no typing needed
 ```
 
@@ -199,6 +200,35 @@ sorry, I could not understand that.
 type 'help' to see everything I understand.
 ```
 
+## GUI
+
+```
+python gui.py
+```
+
+A small window built with tkinter, which is part of Python, so there is nothing to
+install. (On some Linux systems tkinter is a separate package, for example
+`python3-tk`.) It is only another front end: it calls the same `plan()` function as
+`main.py`, so the parser, the search and the results are the same.
+
+![AteSked window](docs/gui.png)
+<!-- screenshot placeholder: run python gui.py, type the example session, save a
+     screenshot as docs/gui.png -->
+
+- **Top:** type a request and press Send or Enter. Reset forgets every rule. Help
+  opens the table of sentence patterns.
+- **Middle:** the week, Mon to Sun by 7am to 9pm, with a color legend underneath.
+  Grey is a fixed event, green is new, orange is moved, light red with an `x` is
+  blocked, white is empty. A task that did not move this round is pale blue, so it
+  stands out from an empty slot (the text grid leaves these unmarked).
+- **Right:** "Understood" lists the rules found in your last request.
+- **Bottom:** cost, nodes expanded and runtime. If the request could not be applied,
+  the reason is shown here in red: a parse error with its "Did you mean" hint, an
+  impossible week, a move that cannot happen, or the search limit. Nothing changes
+  when that happens, and the text stays in the box so you can fix it.
+- While a long search runs the window waits for it (a few seconds at most, because of
+  the node limit) and the status line says "planning...".
+
 ## The grammar
 
 Copied from `parser/parser.py`. Several clauses can be joined in one sentence with a
@@ -257,7 +287,9 @@ All of these were tried and fail or behave unexpectedly:
 ## Folder overview
 
 ```
-main.py              the command-line loop (python main.py)
+main.py              the command-line loop (python main.py) and plan(), the planning
+                     step that both front ends call
+gui.py               the tkinter window (python gui.py); only draws, plans through main.plan()
 model.py             slots, time helpers, and the rule types
                      (FixedEvent, Block, Task, Preference, Pin, Copy)
 display.py           prints the week grid, the stats line, and describes rules in words
