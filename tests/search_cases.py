@@ -1,7 +1,7 @@
 """hand-made weeks for evaluating the search (used by evaluate.py and the tests).
 
 CASES is a list of SearchCase(name, kind, make, expect):
-    kind     light, packed, clash, repeated, replan or impossible
+    kind     light, packed, clash, repeated, replan, move or impossible
     make     a function returning the keyword arguments for build_problem()
     expect   "ok" if a schedule exists, "impossible" if none can
 
@@ -14,8 +14,8 @@ the "light" ones are wide open on purpose.
 from dataclasses import dataclass
 from typing import Callable
 
-from model import (Block, FixedEvent, Preference, Task, all_slots, hour_range,
-                   to_slot)
+from model import (Block, FixedEvent, Pin, Preference, Task, all_slots,
+                   hour_range, to_slot)
 from search.astar import astar
 from search.heuristic import make_heuristic
 from search.problem import build_problem
@@ -60,6 +60,44 @@ def after_rejection(base, rejected_slots):
         replanned = dict(week)
         replanned["blocks"] = list(week.get("blocks", ())) + [Block(rejected_slots)]
         replanned["old_schedule"] = plan_of(week)
+        return replanned
+    return make
+
+
+# a move of a fixed event, as the planner sets it up: solve the week with the
+# event where it was, then solve again with the event at its new slots and the
+# first plan as the old schedule. any task in the way has to move.
+def after_fixed_move(base, event_name, new_slots):
+    def make():
+        week = base()
+        replanned = dict(week)
+        replanned["fixed_events"] = [
+            FixedEvent(e.name, new_slots) if e.name == event_name else e
+            for e in week["fixed_events"]]
+        replanned["old_schedule"] = plan_of(week)
+        return replanned
+    return make
+
+
+# a move of one session of a task ("move gym from <slot> to <slot>"). copies of
+# a task are kept in day order, so the moved session may get a new copy number.
+# like the planner, this pins the copy the session has after the move, and
+# builds the old schedule in the new copy order, each copy holding the slot its
+# session came from (so only the moved session counts as moved).
+def after_session_move(base, task_name, source, target):
+    def make():
+        week = base()
+        old = plan_of(week)
+        assert source in old.values(), "the moved session is not in the first plan"
+        copies = sorted((c for c in old if c.task_name == task_name),
+                        key=lambda c: c.number)
+        pairs = sorted([(old[c], old[c]) for c in copies if old[c] != source]
+                       + [(target, source)])
+        rank = [now for now, _ in pairs].index(target) + 1
+        replanned = dict(week)
+        replanned["old_schedule"] = {**old, **{c: before for c, (_, before)
+                                                in zip(copies, pairs)}}
+        replanned["pins"] = [Pin(task_name, rank, [target])]
         return replanned
     return make
 
@@ -191,6 +229,36 @@ def repeated_two_tasks():
     )
 
 
+# -------------------------------------------------------------------- moves
+# the weeks the planner builds for "move ... from ... to ...".
+
+# a lab and a class on a short list of open hours (mon-wed 9-11am), gym x3
+# preferring 9am. the lab sits at mon 11am until it is moved onto tuesday 9am,
+# the slot gym has taken, so that gym session has to move.
+def move_fixed_before():
+    open_pairs = [(d, h) for d in range(3) for h in (9, 10, 11)]
+    return dict(
+        tasks=[Task("Gym", 1, 3), Task("Study", 1, 1)],
+        fixed_events=[FixedEvent("Lab", [to_slot(0, 11)])],
+        blocks=[only_open(open_pairs)],
+        preferences=[Preference("Gym", {to_slot(d, 9) for d in range(3)}, 2),
+                     Preference("Study", {to_slot(d, 10) for d in range(3)}, 1)],
+    )
+
+
+# gym x3 on the five open mornings of mon-fri (preferring mon-wed, which are
+# back to back) plus a second open hour on thursday afternoon. the first plan
+# puts gym on mon, wed and fri at 9am.
+def move_session_before():
+    open_pairs = [(d, 9) for d in range(5)] + [(3, 14)]
+    return dict(
+        tasks=[Task("Gym", 1, 3), Task("Read", 1, 1)],
+        blocks=[only_open(open_pairs)],
+        preferences=[Preference("Gym", {to_slot(d, 9) for d in range(3)}, 2),
+                     Preference("Read", {to_slot(3, 14)}, 1)],
+    )
+
+
 # -------------------------------------------------------------- impossible
 
 # gym 8 times: only 7 days, caught before searching.
@@ -231,6 +299,12 @@ CASES = [
                after_rejection(light_basic, hour_range(0, 7, 12))),
     SearchCase("re-plan: 'not wednesday morning'", "replan",
                after_rejection(repeated_two_tasks, hour_range(2, 7, 12))),
+    SearchCase("move: fixed lab onto a gym session", "move",
+               after_fixed_move(move_fixed_before, "Lab", [to_slot(1, 9)])),
+    SearchCase("move: one gym session, same order", "move",
+               after_session_move(move_session_before, "Gym", to_slot(2, 9), to_slot(3, 9))),
+    SearchCase("move: first gym session past another", "move",
+               after_session_move(move_session_before, "Gym", to_slot(0, 9), to_slot(3, 9))),
     SearchCase("impossible: gym 8 times", "impossible",
                impossible_too_many_copies, "impossible"),
     SearchCase("impossible: one hour, two tasks", "impossible",
