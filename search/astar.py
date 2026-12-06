@@ -1,4 +1,4 @@
-"""a* search (and uniform-cost search) for atesked, written with heapq."""
+"""A* search (and uniform-cost search) for AteSked using heapq."""
 
 import heapq
 import time
@@ -7,29 +7,31 @@ from search.problem import (NODE_LIMIT, initial_state, is_goal, make_result,
                             successors)
 
 
-# a* search: find the schedule with the lowest total cost.
-# the heuristic is passed in, so one function covers both algorithms:
-#   astar(problem, make_heuristic(problem))   a*
-#   astar(problem, zero_heuristic)            uniform-cost search (h = 0)
+# A* search: this basically finds the schedule with the lowest penalty points.
 #
-# process:
-#   1. if some copy has an empty domain, return "impossible" right away.
-#   2. keep a priority queue of entries (f, -k, counter, g, state) where g is the
-#      cost so far and f = g + h(state). ties in f are broken by -k first, so
-#      among equal scores the state with more copies placed (deeper) is taken,
-#      which stops a* wandering through thousands of tied partial schedules; the
-#      result is still optimal because f alone decides which cost level is
-#      finished. the counter breaks any remaining tie (earlier-generated first)
-#      so heapq never has to compare states.
-#   3. best_g remembers the cheapest g found for each state. when a state is
-#      popped with a g worse than best_g, it is a stale entry and is skipped.
-#   4. pop the lowest-f entry. if it is a goal, it is optimal (h is
-#      consistent), so return it. otherwise expand it: for each successor
-#      compute its new g, and push it only if that beats the best g seen so far.
-#   5. if node_limit states have been expanded without finishing, stop with
-#      status "limit". if the queue empties, no schedule exists: "impossible".
-# nodes_expanded counts states whose successors were generated; nodes_generated
-# counts successor states pushed onto the queue.
+# Since we pass the heuristic inside, this one function actually do two jobs:
+#   astar(problem, make_heuristic(problem))  -> normal A*
+#   astar(problem, zero_heuristic)           -> uniform-cost search (cause guess is always 0)
+#
+# how it works:
+#   1. if a task dont have any allowed slot at all, just stop immediately: "impossible".
+#   2. the priority queue stores (f, -k, counter, g, state):
+#        g = penalty so far, h = guess for the remaining, f = g + h.
+#      smallest f gets popped first. If two states tie on f, whichever got more
+#      tasks placed (-k) goes first so A* dives deeper instead of wasting time
+#      checking a million half-finished schedules. The counter is just there so
+#      Python dont crash trying to compare two state tuples directly.
+#   3. best_g remembers the cheapest penalty we seen so far for each state.
+#      If a state pops out with a higher penalty, its an outdated copy so ignore it.
+#   4. if the popped state is a full schedule, return it! We know its the best
+#      one because the heuristic never overestimates, and we re-push states
+#      whenever we find a cheaper path to them.
+#      if not done yet, try putting the next task into every allowed slot.
+#   5. pull the emergency brake ("limit") after NODE_LIMIT expansions so my laptop
+#      doesnt melt. If the queue goes empty, no schedule exists: "impossible".
+#
+# nodes_expanded = states where we tried placing the next task
+# nodes_generated = new states we pushed into the queue
 def astar(problem, heuristic, node_limit=NODE_LIMIT):
     start_time = time.perf_counter()
     if problem.impossible:
@@ -43,19 +45,19 @@ def astar(problem, heuristic, node_limit=NODE_LIMIT):
 
     while frontier:
         _, _, _, g, state = heapq.heappop(frontier)
-        if g > best_g[state]:
+        if g > best_g[state]:           # old duplicate with worse penalty, bye
             continue
-        if is_goal(problem, state):
+        if is_goal(problem, state):     # all tasks placed, goods!
             return make_result("ok", problem, state, g, expanded, generated, start_time)
-        if expanded >= node_limit:
+        if expanded >= node_limit:      # safety stop before things get out of hand
             return make_result("limit", problem, None, None, expanded, generated, start_time)
         expanded += 1
         for nxt, step in successors(problem, state):
             new_g = g + step
             h = heuristic(nxt)
-            if h == float("inf"):       # dead end: the copies left cannot all fit
+            if h == float("inf"):       # remaining tasks wont fit anyway, throw it out
                 continue
-            if new_g < best_g.get(nxt, float("inf")):
+            if new_g < best_g.get(nxt, float("inf")):   # found a cheaper way to get here
                 best_g[nxt] = new_g
                 counter += 1
                 generated += 1

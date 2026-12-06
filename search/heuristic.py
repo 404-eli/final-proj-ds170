@@ -1,7 +1,7 @@
 """heuristics for a* search.
 
-a heuristic h(state) estimates the cost still to come. for a* to return an
-optimal schedule it must never overestimate (be admissible).
+a heuristic h(state) just estimates the cost still left to pay. for a* to give us an
+optimal schedule it must never overestimate (being admissible).
 """
 
 from model import day_of
@@ -9,35 +9,35 @@ from model import day_of
 INF = float("inf")
 
 
-# the "no information" heuristic. a* with this is uniform-cost search (ucs).
+# the "brain empty" heuristic. running a* with this is literally just uniform-cost search.
 def zero_heuristic(state):
     return 0
 
 
-# build the heuristic for one problem. it adds two lower bounds, one for each
-# kind of cost, so the total can only be smaller than the real remaining cost.
+# build the heuristic for one problem. it adds two lower bounds together, one for each
+# type of cost, so the total can only be smaller than the real remaining cost.
 #
-# part 1, preference and move cost: every copy that has not been placed yet
-# must still pay at least its cheapest possible step cost, so the remaining
-# cost is at least the sum of those minimums. the minimum for a copy ignores
-# every other task. step_costs already includes the move penalty, so the
-# minimum counts it as 0 whenever the copy's old slot is still in its domain.
-# suffix[k] = sum of the minimums for copies k .. end (built from the back, so
-# each call is one list lookup).
+# part 1, preference and move cost: every copy that havent been placed yet
+# still has to pay at least its cheapest step cost, so the remaining cost is at
+# least the sum of those minimums. the minimum for a copy ignores every other
+# task. step_costs already includes the move penalty, so the minimum counts it
+# as 0 whenever the copy's old slot is still inside its domain.
+# suffix[k] = sum of the minimums for copies k .. end (built backwards so each
+# call is just one fast list lookup).
 #
-# part 2, adjacent-day cost: copies of one task must go on different days, and
-# a copy on the day right after the previous one costs adjacent_penalty. from
-# the task's allowed days we can work out the fewest back-to-back pairs that
-# are unavoidable (see forced_adjacent). it is 0 for most tasks, but "gym 7
-# times" must use all 7 days, so 6 pairs are forced. without this part a* has
-# no way to see that cost and would expand every cheaper partial schedule.
-# this is a lower bound because it looks at days only, not at other tasks.
-# when the days left cannot hold the copies still to place, the bound is
-# infinite: the state is a dead end.
+# part 2, adjacent-day cost: copies of the same task must go on different days, and
+# putting one right after the previous day costs adjacent_penalty. from the task's
+# allowed days we can figure out the fewest back-to-back pairs that are unavoidable
+# (check forced_adjacent). its 0 for most tasks, but "gym 7 times" has to use all
+# 7 days, so 6 pairs are forced no matter what. without this part a* has no clue
+# about that cost and would waste time expanding cheaper partial schedules.
+# this stays a lower bound because it looks at days only, ignoring other tasks.
+# when the days left cant fit the copies still left to place, the bound becomes
+# infinite, meaning this state is a dead end.
 #
-# h is consistent: each part drops by at most what the move actually costs, so
-# h(s) <= cost(s, s') + h(s'). that is why a* can safely skip a state it has
-# already reached more cheaply.
+# h is consistent: each part drops by at most what the move actually cost, so
+# h(s) <= cost(s, s') + h(s'). thats why a* can safely skip states we already
+# reached for cheaper.
 def make_heuristic(problem):
     n = len(problem.copies)
     suffix = [0] * (n + 1)
@@ -46,8 +46,8 @@ def make_heuristic(problem):
         suffix[k] = suffix[k + 1] + cheapest
 
     # group the copies by task: groups[g] = [first copy index, count, best function].
-    # the allowed days are pooled over every copy of the task (a pinned copy has
-    # a narrower domain than its siblings); a bigger set of days only makes the
+    # allowed days get pooled over every copy of the task (a pinned copy has a
+    # narrower domain than its siblings); a bigger pool of days only makes the
     # bound smaller, so it stays safe.
     groups, group_of, group_days = [], [0] * n, []
     for k, copy in enumerate(problem.copies):
@@ -80,12 +80,11 @@ def make_heuristic(problem):
 
 
 # returns best(last_day, remaining): the fewest adjacent-day penalties still
-# unavoidable when `remaining` more copies must go on distinct days, all after
-# last_day (None = nothing placed yet), choosing from the allowed days.
+# unavoidable when `remaining` more copies have to go on different days, all after
+# last_day (None means nothing placed yet), picking from the allowed days.
 # it tries each allowed later day for the next copy, adds the penalty if that
-# day is right after last_day, and recurses; results are remembered so each
-# (last_day, remaining) pair is worked out once. returns INF if there are not
-# enough days left.
+# day is right after last_day, and recurses; answers get saved in memo so each
+# (last_day, remaining) pair only gets solved once. returns INF if we run out of days.
 def forced_adjacent(days, penalty):
     memo = {}
 
