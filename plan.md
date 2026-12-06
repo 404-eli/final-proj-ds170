@@ -32,8 +32,9 @@ the design instead of silently rewriting it.
 - Run all tests after every change. Do not start a new phase until the current
   phase's "Done when" check passes. Stop after each phase and summarize what
   changed, file by file.
-- Commit after each phase with a clear message (e.g. "Phase A: one session per
-  day for repeated tasks").
+- Do NOT run `git commit` (or `git add`, `git push`) at any point. I review and
+  commit the changes myself. When a phase is done, suggest a commit message
+  instead.
 
 ## Folder layout
 
