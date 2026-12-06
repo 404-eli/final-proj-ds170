@@ -10,7 +10,16 @@ build_problem():
     domains[k]      the start slots copy k is allowed to use (it fits on one
                     day and does not touch a block or fixed event)
     step_costs[k]   {start slot: cost of placing copy k there}, which is the
-                    preference penalty plus the move penalty when re-planning
+                    preference penalty plus the move penalty when re-planning.
+                    it does NOT include the adjacent-day penalty, because that
+                    depends on where the previous copy went; successors() adds it.
+
+a Pin (from "move gym to tuesday 12pm") narrows the domain of ONE copy of its
+task to the pinned slots. which copy is chosen in build_problem().
+
+repeated tasks are spread out: two copies of the same task may never share a
+day, and a copy on the day right after the previous copy pays
+ADJACENT_DAY_PENALTY.
 
 a search state is the tuple (k, placements, mask):
 
@@ -22,10 +31,10 @@ states are plain tuples of ints, so they are hashable and can be dictionary keys
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from model import (MOVE_PENALTY, NUM_SLOTS, expand_tasks, fits_in_day,
-                   mask_of, task_bits)
+from model import (ADJACENT_DAY_PENALTY, MOVE_PENALTY, NUM_SLOTS, day_of,
+                   expand_tasks, fits_in_day, mask_of, task_bits)
 
 NODE_LIMIT = 200_000      # default cap on expanded nodes before search gives up
 
@@ -45,17 +54,53 @@ class SearchResult:
 
 
 # everything the search needs, computed once from the user's rules.
+# impossible is true when the rules can be shown unsatisfiable before searching
+# (see is_impossible); callers report "impossible" without running a search.
+# blocked_pins lists the pins whose slots are all unavailable (blocked, taken
+# by a fixed event, or too late in the day for the task to fit).
 @dataclass
 class Problem:
     copies: list          # task copies in placement order
     domains: list         # domains[k] = tuple of allowed start slots for copy k
     step_costs: list      # step_costs[k] = {start slot: cost}
+    adjacent_penalty: int = ADJACENT_DAY_PENALTY
+    impossible: bool = False
+    blocked_pins: list = field(default_factory=list)
 
-    # true when some copy has no legal start slot at all. no search can fix
-    # that, so callers report "impossible" without searching.
-    @property
-    def impossible(self):
-        return any(not d for d in self.domains)
+
+# quick checks that prove a week cannot be scheduled, without searching:
+#   1. some copy has an empty domain (no legal start slot at all).
+#   2. a task asks for more copies than it has days to go on. copies of one task
+#      must be on different days, so the number of days that still have an
+#      allowed slot for ANY of its copies is a hard cap on its count ("gym 8
+#      times" needs 8 days but a week has 7). a pinned copy has a narrower
+#      domain than its siblings, which is why the days are pooled over all copies.
+def is_impossible(copies, domains):
+    if any(not d for d in domains):
+        return True
+    counts, days = {}, {}
+    for copy, domain in zip(copies, domains):
+        counts[copy.task_name] = counts.get(copy.task_name, 0) + 1
+        days.setdefault(copy.task_name, set()).update(day_of(s) for s in domain)
+    return any(count > len(days[name]) for name, count in counts.items())
+
+
+# decide which copy of a task a Pin applies to.
+# the pin goes on the copy whose OLD placement is closest in time (smallest
+# gap, in slots, to any of the pinned slots), so the fewest other copies have
+# to move. ties go to the earlier copy. copies that already carry another pin
+# are skipped. if none of the copies has an old placement (first plan), the
+# first free copy is used. returns None if every copy is already pinned.
+def choose_pinned_copy(candidates, copies, pin, old_schedule, taken):
+    free = [k for k in candidates if k not in taken]
+    if not free:
+        return None
+    if old_schedule:
+        placed = [k for k in free if copies[k] in old_schedule]
+        if placed:
+            return min(placed, key=lambda k: (
+                min(abs(old_schedule[copies[k]] - s) for s in pin.slots), k))
+    return free[0]
 
 
 # turn the rules into a Problem.
@@ -68,9 +113,16 @@ class Problem:
 #      preference for that task whose good_slots do not include the start slot,
 #      plus move_penalty if an old schedule exists, this copy was in it, and it
 #      sat at a different slot.
+#   5. mark the problem impossible if is_impossible() proves it (checked on the
+#      domains before pins are applied, so a pin cannot hide spare days).
+#   6. apply each pin: choose_pinned_copy() picks the copy, and that copy's
+#      domain (and cost table) shrinks to the pinned slots that are still
+#      allowed. if none are, the pin goes in blocked_pins and the problem is
+#      impossible.
 # old_schedule is the previous {copy: start_slot} dict when re-planning, else None.
 def build_problem(tasks, fixed_events=(), blocks=(), preferences=(),
-                  old_schedule=None, move_penalty=MOVE_PENALTY):
+                  old_schedule=None, move_penalty=MOVE_PENALTY,
+                  adjacent_penalty=ADJACENT_DAY_PENALTY, pins=()):
     copies = expand_tasks(tasks)
     forbidden = 0
     for event in fixed_events:
@@ -95,7 +147,21 @@ def build_problem(tasks, fixed_events=(), blocks=(), preferences=(),
             costs[start] = cost
         domains.append(tuple(domain))
         step_costs.append(costs)
-    return Problem(copies, domains, step_costs)
+    impossible = is_impossible(copies, domains)
+
+    blocked, taken = [], set()
+    for pin in pins:
+        candidates = [k for k, c in enumerate(copies) if c.task_name == pin.task_name]
+        k = choose_pinned_copy(candidates, copies, pin, old_schedule, taken)
+        if k is None:
+            continue
+        taken.add(k)
+        domains[k] = tuple(s for s in domains[k] if s in pin.slots)
+        step_costs[k] = {s: step_costs[k][s] for s in domains[k]}
+        if not domains[k]:
+            blocked.append(pin)
+            impossible = True
+    return Problem(copies, domains, step_costs, adjacent_penalty, impossible, blocked)
 
 
 # the state before anything is placed: copy 0 is next, nothing placed, no slots taken.
@@ -114,22 +180,31 @@ def is_goal(problem, state):
 #   - skip it if the previous copy of the same task starts at or after it.
 #     copies of one task are interchangeable, so this forces them into
 #     increasing start order and avoids searching the same schedule twice.
+#   - skip it if it is on the same day as the previous copy of the same task,
+#     so a repeated task never lands twice in one day. (starts increase, so
+#     checking only the previous copy keeps every copy on its own day.)
+# the cost of a move is the table cost plus ADJACENT_DAY_PENALTY when the
+# previous copy of the same task is on the day right before.
 # the new state is (k + 1, placements + (start,), mask | bits).
 def successors(problem, state):
     k, placements, mask = state
     copy = problem.copies[k]
-    prev_start = -1
+    prev_day = None
     if k > 0 and problem.copies[k - 1].task_name == copy.task_name:
-        prev_start = placements[k - 1]
+        prev_day = day_of(placements[k - 1])
     result = []
     for start in problem.domains[k]:
-        if start <= prev_start:
-            continue
+        step = problem.step_costs[k][start]
+        if prev_day is not None:
+            day = day_of(start)
+            if day <= prev_day:
+                continue
+            if day == prev_day + 1:
+                step += problem.adjacent_penalty
         bits = task_bits(start, copy.duration)
         if mask & bits:
             continue
-        result.append(((k + 1, placements + (start,), mask | bits),
-                       problem.step_costs[k][start]))
+        result.append(((k + 1, placements + (start,), mask | bits), step))
     return result
 
 

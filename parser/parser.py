@@ -3,13 +3,15 @@
 the grammar (one function below per line)
 -----------------------------------------
     request    := clause (("," | "and") clause)*
-    clause     := task | block | preference | fixed | reject
+    clause     := task | block | preference | fixed | reject | move
     task       := NAME [NUMBER "times"] ["for" NUMBER ("hour"|"hours")]
     block      := ("no" | "nothing" | "free") time_expr
                   (also "do not schedule anything" time_expr)
     preference := NAME "preferably" time_expr
     fixed      := "i have" NAME "on" DAY "at" TIME ["for" NUMBER ("hour"|"hours")]
     reject     := "not" time_expr
+    move       := "move" NAME "to" DAY (TIME | PART)
+                  (also NAME "move" "to" DAY (TIME | PART))
     time_expr  := DAY [PART] | PART | ("before" | "after") TIME
                   | DAY ("before" | "after") TIME
 
@@ -21,6 +23,8 @@ parse(text) returns a list of rules from model.py:
     reject      -> Block(slots)      (a "not ..." sentence is just a hard rule)
     preference  -> Preference(task_name, good_slots, penalty=2)
     fixed       -> FixedEvent(name, slots)
+    move        -> Pin(task_name, slots)   (one slot for a time, or every slot
+                                            of that part of the day)
 
 the parser never guesses: if the tokens do not fit the grammar it raises
 ParseError naming the token where it got stuck.
@@ -29,22 +33,67 @@ ParseError naming the token where it got stuck.
 from dataclasses import dataclass
 
 from model import (DEFAULT_PENALTY, END_HOUR, FIRST_HOUR, NUM_DAYS, Block,
-                   FixedEvent, Preference, Task, hour_range, to_slot)
+                   FixedEvent, Pin, Preference, Task, hour_range, to_slot)
 from parser.lexer import DAY, KEYWORD, NAME, NUMBER, PART, TIME, tokenize
+
+
+# the sentence patterns the parser understands, one example each: (key, what it
+# does, example). the help table in main.py is built from this list, and
+# ParseError picks its "did you mean" examples from it, so the three can never
+# drift apart.
+PATTERNS = [
+    ("task", "add a task", "gym 3 times for 2 hours"),
+    ("fixed", "add a fixed event", "i have class on monday at 9am for 2 hours"),
+    ("block", "block time", "nothing after 9pm"),
+    ("preference", "add a preference", "gym preferably mornings"),
+    ("reject", "reject a slot", "not tuesday morning"),
+    ("move", "move a task", "move gym to tuesday 12pm"),
+]
+EXAMPLES = {key: example for key, _, example in PATTERNS}
+
+# which examples to suggest, by the kind of clause the parser was in when it
+# stopped. a clause that starts with a name could still turn out to be a task,
+# a preference or a move, so all three are offered until a keyword settles it.
+SUGGESTIONS = {
+    "name": ["task", "preference", "move"],
+    "preference": ["preference"],
+    "move": ["move"],
+    "block": ["block"],
+    "reject": ["reject"],
+    "fixed": ["fixed"],
+    None: ["task", "block"],            # no clause had started yet
+}
 
 
 # raised when the sentence does not fit the grammar.
 # token is the token where parsing stopped (None means the sentence ended too
 # early). the message names that token and says what was expected instead.
+# suggestions (filled in by parse()) are example sentences from PATTERNS; when
+# present, the message gets one extra line: Did you mean: "..." or "..."?
 class ParseError(Exception):
     def __init__(self, token, expected):
         self.token = token
         self.expected = expected
+        self.suggestions = []
         if token is None:
             where = "the end of the request"
         else:
             where = f"'{token.text}' (position {token.pos})"
-        super().__init__(f"could not parse at {where}: expected {expected}")
+        self.message = f"could not parse at {where}: expected {expected}"
+        super().__init__(self.message)
+
+    # the "did you mean" line, or "" when there are no suggestions.
+    def did_you_mean(self):
+        quoted = [f'"{example}"' for example in self.suggestions]
+        if not quoted:
+            return ""
+        if len(quoted) == 1:
+            return f"Did you mean: {quoted[0]}?"
+        return f"Did you mean: {', '.join(quoted[:-1])} or {quoted[-1]}?"
+
+    def __str__(self):
+        hint = self.did_you_mean()
+        return f"{self.message}\n{hint}" if hint else self.message
 
 
 # the parser's position in the token list, plus small helpers every grammar
@@ -54,6 +103,7 @@ class ParseError(Exception):
 class Stream:
     tokens: list
     i: int = 0
+    clause: str = None      # kind of clause being parsed, used for "did you mean"
 
     # look at a token without consuming it (None past the end).
     def peek(self, offset=0):
@@ -95,10 +145,17 @@ class Stream:
 # ----------------------------------------------------------------- entry point
 
 # parse a whole sentence into a list of rules.
-# steps: tokenize, parse one request, then check nothing is left over.
+# steps: tokenize, then parse one request. if that fails, look at which kind of
+# clause the parser was in when it stopped (stream.clause) and attach example
+# sentences for it to the error before re-raising, so the user sees
+# "Did you mean: ...?" under the position message.
 def parse(text):
     stream = Stream(tokenize(text))
-    return parse_request(stream)
+    try:
+        return parse_request(stream)
+    except ParseError as error:
+        error.suggestions = [EXAMPLES[key] for key in SUGGESTIONS[stream.clause]]
+        raise
 
 
 # request := clause (("," | "and") clause)*
@@ -115,38 +172,56 @@ def parse_request(s):
     return rules
 
 
-# clause := task | block | preference | fixed | reject
+# clause := task | block | preference | fixed | reject | move
 # the first token(s) decide which kind of clause it is, so the parser never
 # has to back up:
 #   "no" / "nothing" / "free"        -> block
 #   "do not schedule anything"       -> block
 #   "not"                            -> reject
 #   "i"                              -> fixed (must continue "have ...")
+#   "move"                           -> move ("move gym to tuesday 12pm")
 #   a name                           -> preference if "preferably" follows the
-#                                       name, otherwise task
+#                                       name, move if "move" follows it
+#                                       ("gym move to tuesday 12pm"),
+#                                       otherwise task
 # anything else cannot start a clause.
+# s.clause records the kind as soon as it is known, for the error suggestions.
 def parse_clause(s):
+    s.clause = None
     token = s.peek()
     if s.at_keyword("no", "nothing", "free"):
+        s.clause = "block"
         s.advance()
         return parse_block_rest(s)
     if starts_do_not_schedule_anything(s):
+        s.clause = "block"
         for _ in range(4):
             s.advance()
         return parse_block_rest(s)
     if s.at_keyword("not"):
+        s.clause = "reject"
         s.advance()
         return parse_reject_rest(s)
     if s.at_keyword("i"):
+        s.clause = "fixed"
         s.advance()
         s.expect_keyword("have")
         return parse_fixed_rest(s)
+    if s.at_keyword("move"):
+        s.clause = "move"
+        s.advance()
+        return parse_move_rest(s, parse_name(s))
     if token is not None and token.kind == NAME:
+        s.clause = "name"
         name = parse_name(s)
         if s.accept_keyword("preferably"):
+            s.clause = "preference"
             return parse_preference_rest(s, name)
+        if s.accept_keyword("move"):
+            s.clause = "move"
+            return parse_move_rest(s, name)
         return parse_task_rest(s, name)
-    raise ParseError(token, "a task name, 'no ...', 'not ...' or 'i have ...'")
+    raise ParseError(token, "a task name, 'no ...', 'not ...', 'i have ...' or 'move ...'")
 
 
 # the four-word phrase "do not schedule anything". "do", "schedule" and
@@ -226,6 +301,30 @@ def parse_fixed_rest(s):
         raise ParseError(duration_token or time_token, "an event that ends by 10pm")
     slots = [to_slot(day, hour) for day in days for hour in range(start, start + duration)]
     return FixedEvent(name, slots)
+
+
+# move := "move" NAME "to" DAY (TIME | PART)   or   NAME "move" "to" DAY (TIME | PART)
+# the name (and "move") are already consumed. the target must be one single
+# day: "weekdays" would not say where to put one session. then either:
+#   a TIME  -> the one slot starting at that hour (must be 7am-9pm, because a
+#              session cannot start outside the grid)
+#   a PART  -> every slot in that part of that day ("tuesday morning")
+# returns a Pin: the search keeps one copy of the task inside those slots.
+def parse_move_rest(s, name):
+    s.expect_keyword("to")
+    day_token = s.expect_kind(DAY, "a day such as 'tuesday'")
+    if len(day_token.value) != 1:
+        raise ParseError(day_token, "a single day such as 'tuesday'")
+    day = day_token.value[0]
+    token = s.peek()
+    if token is not None and token.kind == PART:
+        return Pin(name, hour_range(day, *s.advance().value))
+    if token is not None and token.kind == TIME:
+        if not FIRST_HOUR <= token.value < END_HOUR:
+            raise ParseError(token, "a start time between 7am and 9pm")
+        s.advance()
+        return Pin(name, [to_slot(day, token.value)])
+    raise ParseError(token, "a time such as '12pm' or a part of the day such as 'morning'")
 
 
 # optional "for <n> hour(s)". returns (hours, the number token or None).

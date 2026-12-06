@@ -8,7 +8,7 @@ tries every possible placement can confirm the optimal cost independently.
 import itertools
 import unittest
 
-from model import (Block, FixedEvent, Preference, Task, all_slots, day_of,
+from model import (Block, FixedEvent, Pin, Preference, Task, all_slots, day_of,
                    day_slots, from_slot, hour_range, task_bits, to_slot)
 from search.astar import astar
 from search.dfs import dfs
@@ -74,6 +74,17 @@ def packed_week():
     )
 
 
+# gym x3 on five open mornings: spreading out beats cramming, but the
+# preferred mornings (mon-wed) are back-to-back, so there is a real trade-off.
+def spread_week():
+    open_pairs = [(d, 9) for d in range(5)]
+    return dict(
+        tasks=[Task("Gym", 1, 3)],
+        blocks=[only_open(open_pairs)],
+        preferences=[Preference("Gym", {to_slot(d, 9) for d in range(3)}, 2)],
+    )
+
+
 # a wide-open week with a nightly 9 pm cutoff: a "light" load.
 def light_week():
     cutoff = Block(frozenset().union(*(hour_range(d, 21, 22) for d in range(7))))
@@ -106,6 +117,7 @@ SOLVABLE_WEEKS = {
     "clash": clash_week,
     "long_tasks": long_tasks_week,
     "packed": packed_week,
+    "spread": spread_week,
     "light": light_week,
 }
 
@@ -114,9 +126,12 @@ SOLVABLE_WEEKS = {
 
 # cost of a full assignment, computed straight from the rules (not from the
 # problem's step_costs table), to cross-check the code under test.
-def rule_cost(problem, placements, week, old_schedule=None, move_penalty=3):
+def rule_cost(problem, placements, week, old_schedule=None, move_penalty=3,
+              adjacent_penalty=1):
     total = 0
-    for copy, start in zip(problem.copies, placements):
+    for k, (copy, start) in enumerate(zip(problem.copies, placements)):
+        if k > 0 and problem.copies[k - 1].task_name == copy.task_name                 and day_of(start) - day_of(placements[k - 1]) == 1:
+            total += adjacent_penalty          # same task on back-to-back days
         for pref in week.get("preferences", ()):
             if pref.task_name == copy.task_name and start not in pref.good_slots:
                 total += pref.penalty
@@ -133,7 +148,9 @@ def brute_force_cost(problem, week, old_schedule=None):
         for k, (copy, start) in enumerate(zip(problem.copies, combo)):
             bits = task_bits(start, copy.duration)
             same_task_before = k > 0 and problem.copies[k - 1].task_name == copy.task_name
-            if mask & bits or (same_task_before and combo[k - 1] >= start):
+            # copies of one task must be on strictly later days than the one before
+            later_day = not same_task_before or day_of(start) > day_of(combo[k - 1])
+            if mask & bits or not later_day:
                 ok = False
                 break
             mask |= bits
@@ -152,10 +169,12 @@ def solve_all(week, old_schedule=None):
 # ------------------------------------------------------------------------ tests
 
 class TestReferenceExample(unittest.TestCase):
-    def test_best_schedule_costs_zero(self):
+    # gym tue am + gym wed am have no preference penalty, but they are on
+    # back-to-back days, so the adjacent-day penalty makes the total 1.
+    def test_best_schedule_costs_one(self):
         problem, result, _, _ = solve_all(tiny_week())
         self.assertEqual(result.status, "ok")
-        self.assertEqual(result.cost, 0)
+        self.assertEqual(result.cost, 1)
         got = {(c.task_name, c.number): from_slot(s) for c, s in result.schedule.items()}
         self.assertEqual(got, {("Gym", 1): (1, 9),      # gym tue am
                                ("Gym", 2): (2, 9),      # gym wed am
@@ -193,7 +212,7 @@ class TestOptimality(unittest.TestCase):
 
     def test_heuristic_is_consistent_everywhere(self):
         # walk every state of two small weeks and check h(s) <= step + h(s').
-        for make_week in (tiny_week, packed_week, long_tasks_week):
+        for make_week in (tiny_week, packed_week, long_tasks_week, spread_week):
             problem = build_problem(**make_week())
             h = make_heuristic(problem)
             stack = [initial_state()]
@@ -211,6 +230,131 @@ class TestOptimality(unittest.TestCase):
                 _, a, _, d = solve_all(make_week())
                 self.assertEqual(d.status, "ok")
                 self.assertGreaterEqual(d.cost, a.cost)
+
+
+class TestRepeatedTasks(unittest.TestCase):
+    # solve "gym N times" on an empty week with A* and return (problem, result).
+    def gym(self, n):
+        problem = build_problem([Task("gym", 1, n)])
+        return problem, astar(problem, make_heuristic(problem))
+
+    def test_three_sessions_are_on_three_spread_out_days(self):
+        _, result = self.gym(3)
+        days = sorted(day_of(s) for s in result.schedule.values())
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(len(set(days)), 3)                     # all different days
+        self.assertTrue(all(b - a > 1 for a, b in zip(days, days[1:])))   # none back-to-back
+        self.assertEqual(result.cost, 0)
+
+    def test_eight_sessions_are_impossible_instantly(self):
+        problem, result = self.gym(8)
+        self.assertTrue(problem.impossible)
+        self.assertEqual(result.status, "impossible")
+        self.assertEqual(result.nodes_expanded, 0)
+
+    def test_seven_sessions_use_every_day_once(self):
+        _, result = self.gym(7)
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(sorted(day_of(s) for s in result.schedule.values()), list(range(7)))
+        self.assertEqual(result.cost, 6)                        # six back-to-back pairs
+
+    def test_too_many_copies_counts_only_days_with_an_allowed_slot(self):
+        # block thu-sun completely: only 3 days left, so 4 sessions cannot fit.
+        blocked = Block(frozenset().union(*(day_slots(d) for d in range(3, 7))))
+        problem = build_problem([Task("gym", 1, 4)], blocks=[blocked])
+        self.assertTrue(problem.impossible)
+        self.assertFalse(build_problem([Task("gym", 1, 3)], blocks=[blocked]).impossible)
+
+    def test_no_two_copies_share_a_day_in_any_hand_made_week(self):
+        for name, make_week in SOLVABLE_WEEKS.items():
+            with self.subTest(week=name):
+                problem, a, u, d = solve_all(make_week())
+                for result in (a, u, d):
+                    by_task = {}
+                    for copy, start in result.schedule.items():
+                        by_task.setdefault(copy.task_name, []).append(day_of(start))
+                    for days in by_task.values():
+                        self.assertEqual(len(days), len(set(days)))
+
+    def test_heuristic_counts_forced_adjacent_days_but_never_overshoots(self):
+        problem, result = self.gym(7)
+        self.assertEqual(make_heuristic(problem)(initial_state()), 6)    # forced pairs
+        problem3, result3 = self.gym(3)
+        self.assertEqual(make_heuristic(problem3)(initial_state()), 0)   # avoidable
+        self.assertLessEqual(make_heuristic(problem)(initial_state()), result.cost)
+
+
+class TestMovePin(unittest.TestCase):
+    # "gym 3 times" on an empty week, then the plan after pinning one gym session.
+    def plan_then_pin(self, pin, **week):
+        tasks = [Task("Gym", 1, 3)]
+        first = build_problem(tasks, **week)
+        old = astar(first, make_heuristic(first)).schedule
+        problem = build_problem(tasks, old_schedule=old, pins=[pin], **week)
+        return old, problem
+
+    def test_move_to_tuesday_noon_moves_one_session_and_a_star_equals_ucs(self):
+        old, problem = self.plan_then_pin(Pin("Gym", [to_slot(1, 12)]))
+        a = astar(problem, make_heuristic(problem))
+        u = astar(problem, zero_heuristic)
+        self.assertEqual((a.status, u.status), ("ok", "ok"))
+        self.assertEqual(a.cost, u.cost)
+        self.assertEqual(sum(1 for s in a.schedule.values() if s == to_slot(1, 12)), 1)
+        moved = [c for c, s in a.schedule.items() if old[c] != s]
+        self.assertEqual(len(moved), 1)                         # only the pinned one moves
+        self.assertEqual(a.schedule[moved[0]], to_slot(1, 12))
+        self.assertEqual(a.cost, 4)       # 3 for the move + 1 for mon/tue back-to-back
+        self.assertLessEqual(make_heuristic(problem)(initial_state()), a.cost)
+
+    def test_the_copy_with_the_closest_old_placement_is_pinned(self):
+        old, problem = self.plan_then_pin(Pin("Gym", [to_slot(1, 12)]))
+        # old plan is mon, wed, fri at 7am; tue 12pm is closest to wednesday's copy.
+        self.assertEqual([from_slot(s)[0] for s in old.values()], [0, 2, 4])
+        self.assertEqual(problem.domains[1], (to_slot(1, 12),))
+        self.assertGreater(len(problem.domains[0]), 1)
+        self.assertGreater(len(problem.domains[2]), 1)
+
+    def test_a_part_of_the_day_pins_to_every_slot_in_it(self):
+        _, problem = self.plan_then_pin(Pin("Gym", hour_range(3, 17, 22)))
+        pinned = [d for d in problem.domains if len(d) == 5]
+        self.assertEqual(len(pinned), 1)
+        self.assertEqual(set(pinned[0]), set(hour_range(3, 17, 22)))
+        result = astar(problem, make_heuristic(problem))
+        self.assertTrue(any(s in hour_range(3, 17, 22) for s in result.schedule.values()))
+
+    def test_pin_on_the_first_copy_does_not_look_impossible(self):
+        # no old schedule: the first copy is pinned. pooling days over all copies
+        # keeps the "too many copies" check and the heuristic from being fooled.
+        problem = build_problem([Task("Gym", 1, 3)], pins=[Pin("Gym", [to_slot(0, 9)])])
+        result = astar(problem, make_heuristic(problem))
+        self.assertFalse(problem.impossible)
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(result.schedule[problem.copies[0]], to_slot(0, 9))
+
+    def test_blocked_or_taken_slot_is_reported_and_impossible(self):
+        for week in (dict(blocks=[Block(hour_range(1, 7, 22))]),
+                     dict(fixed_events=[FixedEvent("Class", [to_slot(1, 12)])])):
+            pin = Pin("Gym", [to_slot(1, 12)])
+            problem = build_problem([Task("Gym", 1, 2)], pins=[pin], **week)
+            self.assertEqual(problem.blocked_pins, [pin])
+            self.assertTrue(problem.impossible)
+            self.assertEqual(astar(problem, make_heuristic(problem)).status, "impossible")
+
+    def test_pin_of_a_long_task_too_late_in_the_day_is_blocked(self):
+        pin = Pin("Study", [to_slot(0, 21)])                    # 2 hours from 9pm: no fit
+        problem = build_problem([Task("Study", 2, 1)], pins=[pin])
+        self.assertEqual(problem.blocked_pins, [pin])
+
+    def test_pinned_week_matches_brute_force(self):
+        week = tiny_week()
+        pin = Pin("Gym", [to_slot(2, 14)])                      # gym wed afternoon
+        _, first, _, _ = solve_all(week)
+        problem = build_problem(**week, old_schedule=first.schedule, pins=[pin])
+        a = astar(problem, make_heuristic(problem))
+        u = astar(problem, zero_heuristic)
+        self.assertEqual(a.cost, u.cost)
+        self.assertEqual(a.cost, brute_force_cost(problem, week, first.schedule))
+        self.assertIn(to_slot(2, 14), a.schedule.values())
 
 
 class TestReplanning(unittest.TestCase):
@@ -247,7 +391,7 @@ class TestFailureModes(unittest.TestCase):
 
     def test_node_limit_returns_limit_status(self):
         problem = build_problem(**light_week())
-        for result in (astar(problem, zero_heuristic, node_limit=3),
+        for result in (astar(problem, zero_heuristic, node_limit=1),
                        dfs(problem, node_limit=1)):
             self.assertEqual(result.status, "limit")
             self.assertIsNone(result.schedule)

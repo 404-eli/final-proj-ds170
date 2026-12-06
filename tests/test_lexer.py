@@ -74,7 +74,7 @@ class TestPartsAndKeywords(unittest.TestCase):
 
     def test_every_keyword(self):
         words = ("no nothing free preferably not before after times hours hour "
-                 "for on at i have and").split()
+                 "for on at i have and move to").split()
         for word in words:
             self.assertEqual(kv(word), [(KEYWORD, word)])
 

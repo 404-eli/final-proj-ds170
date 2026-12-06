@@ -61,7 +61,8 @@ NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
 
 # words with a fixed meaning in the grammar. "," is added by the lexer itself.
 KEYWORDS = {"no", "nothing", "free", "preferably", "not", "before", "after",
-            "times", "hours", "hour", "for", "on", "at", "i", "have", "and"}
+            "times", "hours", "hour", "for", "on", "at", "i", "have", "and",
+            "move", "to"}
 
 # a clock time with am/pm: "9pm", "9 pm", "9:30pm". the \b at the end stops
 # "9pmx" or "5 amazing" from being read as a time.

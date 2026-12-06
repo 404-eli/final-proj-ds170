@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from display import (describe_rule, describe_slots, hour_label, print_schedule,
                      render_grid, render_stats)
-from model import Block, Copy, FixedEvent, Preference, Task, hour_range, to_slot
+from model import Block, Copy, FixedEvent, Pin, Preference, Task, hour_range, to_slot
 
 
 def grid_row(text, label):
@@ -95,6 +95,8 @@ class TestDescribe(unittest.TestCase):
         self.assertEqual(describe_rule(Task("gym", 1, 3)), "task: gym, 3 times, 1 hour each")
         self.assertEqual(describe_rule(Task("study", 2, 1)), "task: study, once, 2 hours each")
         self.assertIn("penalty 2", describe_rule(Preference("gym", hour_range(0, 7, 12), 2)))
+        self.assertEqual(describe_rule(Pin("gym", [to_slot(1, 12)])),
+                         "move: one gym session to Tue 12pm-1pm")
         self.assertEqual(describe_rule(FixedEvent("lab", [to_slot(2, 13)])),
                          "fixed event: lab, Wed 1pm-2pm")
 

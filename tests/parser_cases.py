@@ -7,7 +7,7 @@ they are an independent check. evaluate.py reuses this list to compare the
 parser with the keyword baseline.
 """
 
-from model import Block, FixedEvent, Preference, Task, hour_range, to_slot
+from model import Block, FixedEvent, Pin, Preference, Task, hour_range, to_slot
 
 
 # slots for hours [start, end) on each of the listed days (default: all 7).
@@ -52,6 +52,15 @@ UNUSUAL = [
      [FixedEvent("standup", [to_slot(d, 9) for d in range(5)])]),
 ]
 
+# ------------------------------------------------------------ the move pattern
+MOVES = [
+    ("move gym to tuesday 12pm", [Pin("gym", [to_slot(1, 12)])]),
+    ("gym move to tuesday 12 pm", [Pin("gym", [to_slot(1, 12)])]),
+    ("move study group to friday morning", [Pin("study group", slots(7, 12, [4]))]),
+    ("gym 3 times, move gym to sunday 9pm",
+     [Task("gym", 1, 3), Pin("gym", [to_slot(6, 21)])]),
+]
+
 # ---------------------------- valid sentences built to trip up keyword matching
 # the names contain a grammar word joined to other letters by hyphens
 # ("no-bake", "free-weights", "not-for-profit"). the real lexer reads each as
@@ -74,6 +83,10 @@ REJECTED = [
     "i have class on monday at 6am",      # starts before the grid (7 am)
     "nothing monday tuesday",             # two days need a separator
     "",                                   # empty request
+    "move gym to tuesday",                # a move needs a time or part of the day
+    "move gym tuesday 12pm",              # a move needs "to"
+    "move gym to weekdays 12pm",          # a move needs one single day
+    "move gym to tuesday 6am",            # cannot start before the grid (7 am)
 ]
 
-CASES = NORMAL + UNUSUAL + TRICKY + [(text, None) for text in REJECTED]
+CASES = NORMAL + UNUSUAL + MOVES + TRICKY + [(text, None) for text in REJECTED]

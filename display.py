@@ -18,7 +18,7 @@ this with dict(zip(copies, placements)).
 """
 
 from model import (DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, Block,
-                   FixedEvent, Preference, Task, from_slot, to_slot)
+                   FixedEvent, Pin, Preference, Task, from_slot, to_slot)
 
 CELL_WIDTH = 11       # characters per day column: "[N] " mark, up to 6 name letters, 1 gap
 NAME_WIDTH = CELL_WIDTH - 5
@@ -180,6 +180,8 @@ def describe_rule(rule):
     if isinstance(rule, Preference):
         return (f"preference: {rule.task_name} preferably {describe_slots(rule.good_slots)}"
                 f" (penalty {rule.penalty} otherwise)")
+    if isinstance(rule, Pin):
+        return f"move: one {rule.task_name} session to {describe_slots(rule.slots)}"
     if isinstance(rule, FixedEvent):
         return f"fixed event: {rule.name}, {describe_slots(rule.slots)}"
     return str(rule)

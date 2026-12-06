@@ -2,7 +2,7 @@
 
 import unittest
 
-from model import (Block, FixedEvent, Preference, Task, hour_range, to_slot)
+from model import Block, FixedEvent, Pin, Preference, Task, hour_range, to_slot
 from parser.parser import ParseError, parse
 from tests.parser_cases import CASES
 
@@ -157,6 +157,76 @@ class TestErrors(unittest.TestCase):
 
     def test_do_not_schedule_must_be_complete(self):
         self.assertEqual(self.fail("do not schedule after 9pm").token.text, "not")
+
+
+class TestMove(unittest.TestCase):
+    def test_both_word_orders_and_both_time_spellings(self):
+        expected = [Pin("gym", [to_slot(1, 12)])]
+        for text in ["move gym to tuesday 12pm", "move gym to tuesday 12 pm",
+                     "gym move to tuesday 12pm", "gym move to tuesday 12 pm",
+                     "Move Gym To Tue 12PM"]:
+            with self.subTest(text=text):
+                self.assertEqual(parse(text), expected)
+
+    def test_part_of_day_gives_every_slot_in_it(self):
+        self.assertEqual(parse("move gym to friday evening"),
+                         [Pin("gym", hour_range(4, 17, 22))])
+
+    def test_move_in_a_longer_request(self):
+        self.assertEqual(parse("study 2 times and move gym to monday 8am, nothing after 9pm"),
+                         [Task("study", 1, 2), Pin("gym", [to_slot(0, 8)]),
+                          Block(every_day(21, 22))])
+
+    def test_move_errors_name_the_token(self):
+        for text, bad in [("move gym tuesday 12pm", "tuesday"), ("move gym to 12pm", "12pm"),
+                          ("move gym to weekend 12pm", "weekend"),
+                          ("move gym to tuesday 10pm", "10pm"),
+                          ("move gym to tuesday gym", "gym")]:
+            with self.subTest(text=text):
+                with self.assertRaises(ParseError) as caught:
+                    parse(text)
+                self.assertEqual(caught.exception.token.text, bad)
+
+
+class TestDidYouMean(unittest.TestCase):
+    # the full text of the error for a sentence that must fail.
+    def message(self, text):
+        with self.assertRaises(ParseError) as caught:
+            parse(text)
+        return str(caught.exception)
+
+    def test_position_info_is_kept_and_one_line_is_added(self):
+        lines = self.message("gym tuesday").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn("could not parse at 'tuesday' (position 4)", lines[0])
+        self.assertTrue(lines[1].startswith("Did you mean:"))
+
+    def test_after_a_name_it_offers_task_preference_and_move(self):
+        text = self.message("gym tuesday")
+        for example in ["gym 3 times for 2 hours", "gym preferably mornings",
+                        "move gym to tuesday 12pm"]:
+            self.assertIn(f'"{example}"', text)
+
+    def test_the_old_failing_sentence_now_works_and_a_near_miss_suggests_move(self):
+        self.assertEqual(parse("gym move to tuesday 12 pm"), [Pin("gym", [to_slot(1, 12)])])
+        self.assertIn('Did you mean: "move gym to tuesday 12pm"?',
+                      self.message("gym move tuesday 12pm"))
+
+    def test_each_clause_suggests_its_own_pattern(self):
+        for text, example in [("nothing gym", "nothing after 9pm"),
+                              ("not gym", "not tuesday morning"),
+                              ("i have class monday at 9am",
+                               "i have class on monday at 9am for 2 hours"),
+                              ("gym preferably", "gym preferably mornings"),
+                              ("move gym to", "move gym to tuesday 12pm")]:
+            with self.subTest(text=text):
+                self.assertIn(f'Did you mean: "{example}"?', self.message(text))
+
+    def test_every_suggestion_is_a_sentence_the_parser_accepts(self):
+        from parser.parser import PATTERNS
+        for _, _, example in PATTERNS:
+            with self.subTest(example=example):
+                self.assertTrue(parse(example))
 
 
 class TestCaseList(unittest.TestCase):

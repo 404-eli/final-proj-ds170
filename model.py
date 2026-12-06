@@ -23,6 +23,7 @@ HOURS_PER_DAY = END_HOUR - FIRST_HOUR         # 15 slots per day
 NUM_SLOTS = NUM_DAYS * HOURS_PER_DAY          # 105 slots per week
 MOVE_PENALTY = 3                              # extra cost when re-planning moves a copy
 DEFAULT_PENALTY = 2                           # cost of breaking a preference if none given
+ADJACENT_DAY_PENALTY = 1                      # extra cost when a task repeats on back-to-back days
 
 
 # Task 1: SLOT HELPERS
@@ -146,6 +147,19 @@ class Preference:
 
     def __post_init__(self):
         object.__setattr__(self, "good_slots", frozenset(self.good_slots))
+
+
+# hard rule from "move gym to tuesday 12pm": one copy of the task must start
+# in `slots`. a single time gives one slot; a part of the day ("friday
+# morning") gives every start slot in that part. the search picks which copy
+# to pin (the one whose old placement is closest in time).
+@dataclass(frozen=True)
+class Pin:
+    task_name: str
+    slots: frozenset
+
+    def __post_init__(self):
+        object.__setattr__(self, "slots", frozenset(self.slots))
 
 
 # one placement unit of a Task, such as the second of three gym sessions.
