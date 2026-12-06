@@ -6,7 +6,7 @@ do: handle plain sentences like the real parser, and never raise an error.
 
 import unittest
 
-from model import Block, FixedEvent, Preference, Task, hour_range, to_slot
+from model import Block, FixedEvent, Preference, Reject, Task, hour_range, to_slot
 from parser.keyword_baseline import parse_baseline
 from tests.parser_cases import CASES, REJECTED
 
@@ -21,7 +21,7 @@ class TestBaselineBasics(unittest.TestCase):
         self.assertEqual(got, [Block(every(21, 22)), Preference("gym", every(7, 12), 2)])
 
     def test_reject_and_fixed(self):
-        self.assertEqual(parse_baseline("not tuesday morning"), [Block(hour_range(1, 7, 12))])
+        self.assertEqual(parse_baseline("not tuesday morning"), [Reject(hour_range(1, 7, 12))])
         self.assertEqual(parse_baseline("i have lab on wed at 1pm"),
                          [FixedEvent("lab", [to_slot(2, 13)])])
 

@@ -14,8 +14,9 @@ build_problem():
                     it does NOT include the adjacent-day penalty, because that
                     depends on where the previous copy went; successors() adds it.
 
-a Pin (from "move gym to tuesday 12pm") narrows the domain of ONE copy of its
-task to the pinned slots. which copy is chosen in build_problem().
+a Pin (from a move request) narrows the domain of ONE named copy of its task
+(task name and copy number) to the pinned slots. the planner works out which
+copy number the moved session has; the search just obeys it.
 
 repeated tasks are spread out: two copies of the same task may never share a
 day, and a copy on the day right after the previous copy pays
@@ -85,24 +86,6 @@ def is_impossible(copies, domains):
     return any(count > len(days[name]) for name, count in counts.items())
 
 
-# decide which copy of a task a Pin applies to.
-# the pin goes on the copy whose OLD placement is closest in time (smallest
-# gap, in slots, to any of the pinned slots), so the fewest other copies have
-# to move. ties go to the earlier copy. copies that already carry another pin
-# are skipped. if none of the copies has an old placement (first plan), the
-# first free copy is used. returns None if every copy is already pinned.
-def choose_pinned_copy(candidates, copies, pin, old_schedule, taken):
-    free = [k for k in candidates if k not in taken]
-    if not free:
-        return None
-    if old_schedule:
-        placed = [k for k in free if copies[k] in old_schedule]
-        if placed:
-            return min(placed, key=lambda k: (
-                min(abs(old_schedule[copies[k]] - s) for s in pin.slots), k))
-    return free[0]
-
-
 # turn the rules into a Problem.
 # steps:
 #   1. expand the tasks into copies, sorted by name then copy number.
@@ -115,10 +98,10 @@ def choose_pinned_copy(candidates, copies, pin, old_schedule, taken):
 #      sat at a different slot.
 #   5. mark the problem impossible if is_impossible() proves it (checked on the
 #      domains before pins are applied, so a pin cannot hide spare days).
-#   6. apply each pin: choose_pinned_copy() picks the copy, and that copy's
-#      domain (and cost table) shrinks to the pinned slots that are still
-#      allowed. if none are, the pin goes in blocked_pins and the problem is
-#      impossible.
+#   6. apply each pin: the copy it names has its domain (and cost table) shrunk
+#      to the pinned slots that are still allowed. if none are, the pin goes in
+#      blocked_pins and the problem is impossible. a pin for a copy number the
+#      task no longer has (the count went down) is ignored.
 # old_schedule is the previous {copy: start_slot} dict when re-planning, else None.
 def build_problem(tasks, fixed_events=(), blocks=(), preferences=(),
                   old_schedule=None, move_penalty=MOVE_PENALTY,
@@ -149,13 +132,14 @@ def build_problem(tasks, fixed_events=(), blocks=(), preferences=(),
         step_costs.append(costs)
     impossible = is_impossible(copies, domains)
 
-    blocked, taken = [], set()
+    blocked = []
     for pin in pins:
-        candidates = [k for k, c in enumerate(copies) if c.task_name == pin.task_name]
-        k = choose_pinned_copy(candidates, copies, pin, old_schedule, taken)
+        if pin.copy_index is None:
+            raise ValueError(f"pin for {pin.task_name} has no copy number")
+        k = next((i for i, c in enumerate(copies)
+                  if c.task_name == pin.task_name and c.number == pin.copy_index), None)
         if k is None:
             continue
-        taken.add(k)
         domains[k] = tuple(s for s in domains[k] if s in pin.slots)
         step_costs[k] = {s: step_costs[k][s] for s in domains[k]}
         if not domains[k]:

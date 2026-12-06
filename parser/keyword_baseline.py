@@ -22,7 +22,7 @@ clock-time helper from the lexer, not any of the lexing or parsing logic.
 import re
 
 from model import (DEFAULT_PENALTY, END_HOUR, FIRST_HOUR, NUM_DAYS, Block,
-                   FixedEvent, Preference, Task, hour_range, to_slot)
+                   FixedEvent, Preference, Reject, Task, hour_range, to_slot)
 from parser.lexer import DAY_WORDS, NUMBER_WORDS, PART_WORDS, TIME_RE, clock_hour
 
 # a count or number: digits ("3") or a number word ("three").
@@ -145,7 +145,8 @@ def read_task(clause):
 # turn one clause into a rule, or None if nothing could be read from it.
 # the checks run in a fixed order and the first that applies wins:
 #   "i have"     -> fixed event
-#   block word   -> block (or None if no time was named)
+#   block word   -> block, or reject if the clause starts with "not"
+#                   (or None if no time was named)
 #   "preferably" -> preference
 #   otherwise    -> task
 def read_clause(clause):
@@ -153,7 +154,9 @@ def read_clause(clause):
         return read_fixed(clause)
     if BLOCK_RE.search(clause):
         slots = find_slots(clause)
-        return Block(slots) if slots is not None else None
+        if slots is None:
+            return None
+        return Reject(slots) if clause.startswith("not ") else Block(slots)
     if "preferably" in clause:
         return read_preference(clause)
     return read_task(clause)

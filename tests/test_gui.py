@@ -16,7 +16,7 @@ DEMO = ["i have class on monday at 9am for 2 hours",
         "study preferably mornings, gym preferably afternoons",
         "gym, study for 2 hours, nothing after 9pm",
         "gym 3 times",
-        "move gym to tuesday 12pm"]
+        "move gym from monday 12pm to tuesday 12pm"]
 
 
 class GuiCase(unittest.TestCase):
@@ -105,7 +105,7 @@ class TestDemoInputs(GuiCase):
         self.assertEqual(self.color(4, 12), COLORS["[N]"])          # Fri
         self.assertEqual(self.color(0, 9), COLORS["[F]"])
         self.assertIn("cost: 0   nodes expanded: 4", self.status())
-        self.assertIn("task: gym, 3 times", self.understood())
+        self.assertIn("flexible task: gym, 3 times", self.understood())
 
     def test_move_turns_one_cell_orange(self):
         for line in DEMO:
@@ -115,7 +115,26 @@ class TestDemoInputs(GuiCase):
         self.assertEqual(len(orange), 1)
         self.assertEqual(self.color(0, 12), "white")                # Monday's session left
         self.assertIn("cost: 4", self.status())
-        self.assertIn("move: one gym session to Tue 12pm-1pm", self.understood())
+        self.assertIn("move: gym from Mon 12pm to Tue 12pm", self.understood())
+
+
+class TestMovedFixedEvent(GuiCase):
+    def test_a_moved_fixed_event_is_orange_and_turns_grey_again_next_request(self):
+        self.send("i have geometry class on monday at 9am for 2 hours")
+        self.send("move geometry class from monday 9am to tuesday 3pm")
+        self.assertEqual((self.color(1, 15), self.text(1, 15)), (COLORS["[M]"], "geometry c"))
+        self.assertEqual(self.color(0, 9), "white")
+        self.assertIn("move: geometry class from Mon 9am to Tue 3pm", self.understood())
+        self.send("gym")
+        self.assertEqual(self.color(1, 15), COLORS["[F]"])
+
+    def test_refusing_a_block_on_a_fixed_event_is_red_and_changes_nothing(self):
+        self.send("i have geometry class on monday at 9am for 2 hours")
+        self.send("not monday morning")
+        self.assertTrue(self.is_error())
+        self.assertIn("geometry class is fixed", self.status())
+        self.assertEqual(self.color(0, 9), COLORS["[F]"])
+        self.assertEqual(self.color(0, 8), "white")
 
 
 class TestErrors(GuiCase):
@@ -131,7 +150,7 @@ class TestErrors(GuiCase):
         self.send("gym move tuesday 12pm")
         self.assertTrue(self.is_error())
         self.assertIn("Did you mean", self.status())
-        self.assertIn("move gym to tuesday 12pm", self.status())
+        self.assertIn("move geometry class from monday 9am to tuesday 3pm", self.status())
         self.assertEqual(self.app.entry.get(), "gym move tuesday 12pm")
         self.assertEqual(self.grid(), self.before)
 
@@ -178,8 +197,8 @@ class TestButtons(GuiCase):
         window = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
         text = next(w for w in window.winfo_children() if isinstance(w, tk.Text))
         content = text.get("1.0", "end")
-        self.assertIn("move gym to tuesday 12pm", content)
-        self.assertIn("gym three times, nothing after 9pm", content)
+        self.assertIn("move geometry class from monday 9am to tuesday 3pm", content)
+        self.assertIn("gym 3 times, nothing after 9pm", content)
         self.assertNotIn("commands:", content)
 
 

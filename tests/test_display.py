@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 from display import (build_marks, describe_rule, describe_slots, hour_label,
                      print_schedule, render_grid, render_stats)
-from model import Block, Copy, FixedEvent, Pin, Preference, Task, hour_range, to_slot
+from model import (Block, Copy, FixedEvent, Move, Pin, Preference, Reject, Task,
+                   hour_range, to_slot)
 
 
 def grid_row(text, label):
@@ -103,14 +104,53 @@ class TestDescribe(unittest.TestCase):
         self.assertEqual(describe_slots(split), "Mon, Wed 9am-10am")
         self.assertEqual(describe_slots([]), "no hours at all")
 
-    def test_describe_rule(self):
-        self.assertEqual(describe_rule(Task("gym", 1, 3)), "task: gym, 3 times, 1 hour each")
-        self.assertEqual(describe_rule(Task("study", 2, 1)), "task: study, once, 2 hours each")
+    def test_describe_rule_labels_every_kind(self):
+        self.assertEqual(describe_rule(Task("gym", 1, 3)),
+                         "flexible task: gym, 3 times, 1 hour each")
+        self.assertEqual(describe_rule(Task("study", 2, 1)),
+                         "flexible task: study, once, 2 hours each")
+        self.assertEqual(describe_rule(Block(hour_range(6, 7, 22))), "block: Sun all day")
+        self.assertEqual(describe_rule(Reject(hour_range(1, 7, 12))), "reject: Tue 7am-12pm")
+        self.assertIn("preference: gym preferably", describe_rule(
+            Preference("gym", hour_range(0, 7, 12), 2)))
         self.assertIn("penalty 2", describe_rule(Preference("gym", hour_range(0, 7, 12), 2)))
-        self.assertEqual(describe_rule(Pin("gym", [to_slot(1, 12)])),
-                         "move: one gym session to Tue 12pm-1pm")
         self.assertEqual(describe_rule(FixedEvent("lab", [to_slot(2, 13)])),
                          "fixed event: lab, Wed 1pm-2pm")
+
+    def test_describe_rule_for_both_move_forms(self):
+        self.assertEqual(describe_rule(Pin("gym", 1, [to_slot(1, 12)])),
+                         "move: one gym session to Tue 12pm-1pm")
+        self.assertEqual(describe_rule(Move("geometry class", 0, 9, 1, 15)),
+                         "move: geometry class from Mon 9am to Tue 3pm")
+        self.assertEqual(describe_rule(Move("geometry class", 0, 9, 1, 15, 3)),
+                         "move: geometry class from Mon 9am to Tue 3pm, for 3 hours")
+
+    def test_moved_fixed_events_are_marked_m_and_other_fixed_events_f(self):
+        a = FixedEvent("lab", [to_slot(0, 9)])
+        b = FixedEvent("art", [to_slot(1, 9)])
+        text = render_grid([a, b], [], {}, None, moved_events=[a])
+        self.assertIn("[M] lab", grid_row(text, "9am"))
+        self.assertIn("[F] art", grid_row(text, "9am"))
+        self.assertEqual(build_marks([a], [], {}, None, [a])[to_slot(0, 9)], ("[M]", "lab"))
+
+    def test_marks_follow_sessions_not_copy_numbers(self):
+        # gym on mon, wed, fri; the monday one goes to saturday, so the copy
+        # numbers shift (wed becomes #1) but only one session is marked moved.
+        copies = [Copy("gym", n, 1) for n in (1, 2, 3)]
+        old = dict(zip(copies, [to_slot(0, 7), to_slot(2, 7), to_slot(4, 7)]))
+        new = dict(zip(copies, [to_slot(2, 7), to_slot(4, 7), to_slot(5, 17)]))
+        marks = build_marks([], [], new, old)
+        self.assertEqual(marks[to_slot(2, 7)][0], "")
+        self.assertEqual(marks[to_slot(4, 7)][0], "")
+        self.assertEqual(marks[to_slot(5, 17)][0], "[M]")
+
+    def test_an_added_session_is_new_and_a_new_task_is_new(self):
+        copies = [Copy("gym", n, 1) for n in (1, 2)]
+        old = {copies[0]: to_slot(0, 7)}
+        new = {copies[0]: to_slot(0, 7), copies[1]: to_slot(2, 7)}
+        self.assertEqual(build_marks([], [], new, old)[to_slot(2, 7)][0], "[N]")
+        other = {Copy("study", 1, 1): to_slot(3, 9)}
+        self.assertEqual(build_marks([], [], {**new, **other}, old)[to_slot(3, 9)][0], "[N]")
 
 
 if __name__ == "__main__":

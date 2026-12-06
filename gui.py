@@ -7,15 +7,16 @@ middle   the week as a grid, 7 days x 15 hours, with a color legend
 right    the rules understood from the last request
 bottom   cost, nodes expanded and runtime, or the error message in red
 
-this file only draws things. planning is main.plan(), the same function the
+this file only draws things. planning is planner.plan(), the same function the
 command line uses, so the parser and the search are not touched.
 """
 
 import tkinter as tk
 
-from display import BLOCKED_MARK, build_marks, hour_label, render_stats
-from main import Session, pattern_help, plan
-from model import DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, to_slot
+from display import BLOCKED_MARK, build_marks, render_stats
+from help_text import pattern_help
+from model import DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, hour_label, to_slot
+from planner import Session, plan
 
 # cell colors by mark (the marks are the ones the text grid prints).
 # an empty cell is white; a task that did not move is pale blue so it still
@@ -105,7 +106,7 @@ class App:
     def draw_grid(self):
         session = self.session
         marks = build_marks(session.fixed_events, session.blocks,
-                            session.schedule or {}, session.previous)
+                            session.schedule or {}, session.previous, session.moved_events)
         for slot, label in self.cells.items():
             if slot not in marks:
                 label.config(text="", bg=WHITE)

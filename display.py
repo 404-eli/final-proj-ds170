@@ -5,7 +5,8 @@ what the grid looks like
 rows are the hours 7 am - 9 pm (the 15 slots of a day) and columns are mon-sun.
 every cell is one hour and holds a short mark plus a name:
 
-    [F] class    fixed event, never moves
+    [F] class    fixed event (the search never moves it)
+    [M] class    fixed event that a move request has just moved
     [N] gym      task copy that is new (not in the previous schedule)
     [M] gym      task copy that moved compared with the previous schedule
         gym      task copy at the same slot as in the previous schedule
@@ -18,19 +19,13 @@ this with dict(zip(copies, placements)).
 """
 
 from model import (DAY_NAMES, FIRST_HOUR, HOURS_PER_DAY, NUM_DAYS, Block,
-                   FixedEvent, Pin, Preference, Task, from_slot, to_slot)
+                   FixedEvent, Move, Pin, Preference, Reject, Task, from_slot,
+                   hour_label, to_slot)
 
-CELL_WIDTH = 11       # characters per day column: "[N] " mark, up to 6 name letters, 1 gap
+CELL_WIDTH = 13       # characters per day column: "[N] " mark, up to 8 name letters, 1 gap
 NAME_WIDTH = CELL_WIDTH - 5
 LABEL_WIDTH = 5       # characters for the hour label column ("12pm ")
 BLOCKED_MARK = "x"    # the mark of a blocked slot (it has no name)
-
-
-# turn a clock hour (7..21) into a short label such as "7am" or "12pm".
-# hours past noon have 12 subtracted, and 12 itself is "12pm" (noon).
-def hour_label(hour):
-    suffix = "am" if hour < 12 else "pm"
-    return f"{hour if hour <= 12 else hour - 12}{suffix}"
 
 
 # build the text that goes inside one grid cell, padded to CELL_WIDTH.
@@ -40,15 +35,34 @@ def make_cell(mark, name):
     return f"{mark:<3} {name[:NAME_WIDTH]}".ljust(CELL_WIDTH)
 
 
-# work out the mark for one placed copy by comparing it with the old schedule.
-#   no old schedule at all  -> everything is being planned for the first time: [N]
-#   copy missing from old   -> a task added by the latest request: [N]
-#   copy at a different slot -> the re-plan moved it: [M]
-#   copy at the same slot   -> unchanged, no mark
-def copy_mark(copy, start, old_placements):
-    if old_placements is None or copy not in old_placements:
-        return "[N]"
-    return "[M]" if old_placements[copy] != start else ""
+# work out the mark of every placed copy by comparing with the old schedule.
+# copies of one task are interchangeable (they are kept in day order), so the
+# comparison is by slot and not by copy number: a session is unchanged if its
+# task already had a session at that slot. for the rest of a task's sessions:
+#   no old schedule at all, or the task had no sessions before -> [N] (new)
+#   as many as old slots that are no longer used               -> [M] (moved)
+#   any left over                                              -> [N] (an added session)
+# so moving one of three gym sessions marks exactly one, however the copy
+# numbers shift. returns {copy: mark} with "" for unchanged.
+def placement_marks(placements, old_placements):
+    old_slots = {}
+    for copy, start in (old_placements or {}).items():
+        old_slots.setdefault(copy.task_name, set()).add(start)
+    marks, changed = {}, {}
+    for copy, start in placements.items():
+        before = old_slots.get(copy.task_name)
+        if before is None:
+            marks[copy] = "[N]"
+        elif start in before:
+            marks[copy] = ""
+        else:
+            changed.setdefault(copy.task_name, []).append(copy)
+    for name, copies in changed.items():
+        now = {start for copy, start in placements.items() if copy.task_name == name}
+        gone = len(old_slots[name] - now)           # old slots nothing sits on any more
+        for i, copy in enumerate(copies):
+            marks[copy] = "[M]" if i < gone else "[N]"
+    return marks
 
 
 # fill a dict {slot: (mark, name)} for every occupied or blocked slot.
@@ -57,27 +71,29 @@ def copy_mark(copy, start, old_placements):
 # overwrites an earlier one on overlap:
 #   1. blocked slots ("x")
 #   2. placed task copies (a task of duration d fills slots start .. start+d-1)
-#   3. fixed events, which win over everything because they cannot move
+#   3. fixed events, which win over everything because the search never moves
+#      them; "[M]" instead of "[F]" for the ones the latest request moved
 # the text grid and the gui both read this, so they always agree.
-def build_marks(fixed_events, blocks, placements, old_placements):
+def build_marks(fixed_events, blocks, placements, old_placements, moved_events=()):
     marks = {}
     for block in blocks:
         for slot in block.slots:
             marks[slot] = (BLOCKED_MARK, "")
+    copy_marks = placement_marks(placements, old_placements)
     for copy, start in placements.items():
-        mark = copy_mark(copy, start, old_placements)
         for slot in range(start, start + copy.duration):
-            marks[slot] = (mark, copy.task_name)
+            marks[slot] = (copy_marks[copy], copy.task_name)
     for event in fixed_events:
+        mark = "[M]" if event in moved_events else "[F]"
         for slot in event.slots:
-            marks[slot] = ("[F]", event.name)
+            marks[slot] = (mark, event.name)
     return marks
 
 
 # the same layers as text: {slot: cell_text}, each padded to CELL_WIDTH.
-def build_cells(fixed_events, blocks, placements, old_placements):
+def build_cells(fixed_events, blocks, placements, old_placements, moved_events=()):
     cells = {}
-    marks = build_marks(fixed_events, blocks, placements, old_placements)
+    marks = build_marks(fixed_events, blocks, placements, old_placements, moved_events)
     for slot, (mark, name) in marks.items():
         cells[slot] = (BLOCKED_MARK.ljust(CELL_WIDTH) if mark == BLOCKED_MARK
                        else make_cell(mark, name))
@@ -88,8 +104,8 @@ def build_cells(fixed_events, blocks, placements, old_placements):
 # steps: build the slot -> cell lookup, print a header row of day names, then
 # for each hour 7..21 print one row that looks up the cell for each of the
 # 7 days (an unoccupied slot shows "."). separators are drawn with "-".
-def render_grid(fixed_events, blocks, placements, old_placements=None):
-    cells = build_cells(fixed_events, blocks, placements, old_placements)
+def render_grid(fixed_events, blocks, placements, old_placements=None, moved_events=()):
+    cells = build_cells(fixed_events, blocks, placements, old_placements, moved_events)
     blank = ".".ljust(CELL_WIDTH)
     header = " " * LABEL_WIDTH + "".join(f"{d:<{CELL_WIDTH}}" for d in DAY_NAMES)
     lines = [header.rstrip(), "-" * len(header)]
@@ -182,17 +198,30 @@ def describe_slots(slots):
     return "; ".join(parts) if parts else "no hours at all"
 
 
-# one rule as a short sentence for the "understood" list.
+# a day and hour as "Mon 9am", for the move sentences.
+def day_time_text(day, hour):
+    return f"{DAY_NAMES[day]} {hour_label(hour)}"
+
+
+# one rule as a short labelled sentence for the "understood" list. every rule
+# starts with its label: fixed event, flexible task, block, preference, reject
+# or move. Reject is checked before Block because it is a kind of Block.
 def describe_rule(rule):
     if isinstance(rule, Task):
         times = "once" if rule.count == 1 else f"{rule.count} times"
         hours = "1 hour" if rule.duration == 1 else f"{rule.duration} hours"
-        return f"task: {rule.name}, {times}, {hours} each"
+        return f"flexible task: {rule.name}, {times}, {hours} each"
+    if isinstance(rule, Reject):
+        return f"reject: {describe_slots(rule.slots)}"
     if isinstance(rule, Block):
-        return f"block (nothing scheduled): {describe_slots(rule.slots)}"
+        return f"block: {describe_slots(rule.slots)}"
     if isinstance(rule, Preference):
         return (f"preference: {rule.task_name} preferably {describe_slots(rule.good_slots)}"
                 f" (penalty {rule.penalty} otherwise)")
+    if isinstance(rule, Move):
+        length = "" if rule.duration is None else f", for {rule.duration} hours"
+        return (f"move: {rule.name} from {day_time_text(rule.from_day, rule.from_hour)} "
+                f"to {day_time_text(rule.to_day, rule.to_hour)}{length}")
     if isinstance(rule, Pin):
         return f"move: one {rule.task_name} session to {describe_slots(rule.slots)}"
     if isinstance(rule, FixedEvent):

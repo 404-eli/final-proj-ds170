@@ -285,7 +285,8 @@ class TestRepeatedTasks(unittest.TestCase):
 
 
 class TestMovePin(unittest.TestCase):
-    # "gym 3 times" on an empty week, then the plan after pinning one gym session.
+    # "gym 3 times" on an empty week (mon, wed, fri at 7am), then the plan after
+    # pinning one named gym session.
     def plan_then_pin(self, pin, **week):
         tasks = [Task("Gym", 1, 3)]
         first = build_problem(tasks, **week)
@@ -294,7 +295,7 @@ class TestMovePin(unittest.TestCase):
         return old, problem
 
     def test_move_to_tuesday_noon_moves_one_session_and_a_star_equals_ucs(self):
-        old, problem = self.plan_then_pin(Pin("Gym", [to_slot(1, 12)]))
+        old, problem = self.plan_then_pin(Pin("Gym", 2, [to_slot(1, 12)]))
         a = astar(problem, make_heuristic(problem))
         u = astar(problem, zero_heuristic)
         self.assertEqual((a.status, u.status), ("ok", "ok"))
@@ -306,16 +307,29 @@ class TestMovePin(unittest.TestCase):
         self.assertEqual(a.cost, 4)       # 3 for the move + 1 for mon/tue back-to-back
         self.assertLessEqual(make_heuristic(problem)(initial_state()), a.cost)
 
-    def test_the_copy_with_the_closest_old_placement_is_pinned(self):
-        old, problem = self.plan_then_pin(Pin("Gym", [to_slot(1, 12)]))
-        # old plan is mon, wed, fri at 7am; tue 12pm is closest to wednesday's copy.
-        self.assertEqual([from_slot(s)[0] for s in old.values()], [0, 2, 4])
+    def test_a_pin_narrows_only_the_copy_it_names(self):
+        old, problem = self.plan_then_pin(Pin("Gym", 2, [to_slot(1, 12)]))
+        self.assertEqual([from_slot(s)[0] for s in old.values()], [0, 2, 4])   # mon, wed, fri
         self.assertEqual(problem.domains[1], (to_slot(1, 12),))
         self.assertGreater(len(problem.domains[0]), 1)
         self.assertGreater(len(problem.domains[2]), 1)
+        for number in (1, 3):                                   # the other two copies
+            _, other = self.plan_then_pin(Pin("Gym", number, [to_slot(1, 12)]))
+            self.assertEqual(other.domains[number - 1], (to_slot(1, 12),))
+            self.assertEqual(sum(1 for d in other.domains if len(d) == 1), 1)
+
+    def test_a_pin_for_a_copy_the_task_does_not_have_is_ignored(self):
+        problem = build_problem([Task("Gym", 1, 2)], pins=[Pin("Gym", 5, [to_slot(1, 12)])])
+        self.assertFalse(problem.impossible)
+        self.assertEqual(problem.blocked_pins, [])
+        self.assertTrue(all(len(d) > 1 for d in problem.domains))
+
+    def test_a_pin_without_a_copy_number_is_an_error(self):
+        with self.assertRaises(ValueError):
+            build_problem([Task("Gym", 1, 1)], pins=[Pin("Gym", None, [to_slot(1, 12)])])
 
     def test_a_part_of_the_day_pins_to_every_slot_in_it(self):
-        _, problem = self.plan_then_pin(Pin("Gym", hour_range(3, 17, 22)))
+        _, problem = self.plan_then_pin(Pin("Gym", 3, hour_range(3, 17, 22)))
         pinned = [d for d in problem.domains if len(d) == 5]
         self.assertEqual(len(pinned), 1)
         self.assertEqual(set(pinned[0]), set(hour_range(3, 17, 22)))
@@ -325,7 +339,7 @@ class TestMovePin(unittest.TestCase):
     def test_pin_on_the_first_copy_does_not_look_impossible(self):
         # no old schedule: the first copy is pinned. pooling days over all copies
         # keeps the "too many copies" check and the heuristic from being fooled.
-        problem = build_problem([Task("Gym", 1, 3)], pins=[Pin("Gym", [to_slot(0, 9)])])
+        problem = build_problem([Task("Gym", 1, 3)], pins=[Pin("Gym", 1, [to_slot(0, 9)])])
         result = astar(problem, make_heuristic(problem))
         self.assertFalse(problem.impossible)
         self.assertEqual(result.status, "ok")
@@ -334,20 +348,20 @@ class TestMovePin(unittest.TestCase):
     def test_blocked_or_taken_slot_is_reported_and_impossible(self):
         for week in (dict(blocks=[Block(hour_range(1, 7, 22))]),
                      dict(fixed_events=[FixedEvent("Class", [to_slot(1, 12)])])):
-            pin = Pin("Gym", [to_slot(1, 12)])
+            pin = Pin("Gym", 1, [to_slot(1, 12)])
             problem = build_problem([Task("Gym", 1, 2)], pins=[pin], **week)
             self.assertEqual(problem.blocked_pins, [pin])
             self.assertTrue(problem.impossible)
             self.assertEqual(astar(problem, make_heuristic(problem)).status, "impossible")
 
     def test_pin_of_a_long_task_too_late_in_the_day_is_blocked(self):
-        pin = Pin("Study", [to_slot(0, 21)])                    # 2 hours from 9pm: no fit
+        pin = Pin("Study", 1, [to_slot(0, 21)])                 # 2 hours from 9pm: no fit
         problem = build_problem([Task("Study", 2, 1)], pins=[pin])
         self.assertEqual(problem.blocked_pins, [pin])
 
     def test_pinned_week_matches_brute_force(self):
         week = tiny_week()
-        pin = Pin("Gym", [to_slot(2, 14)])                      # gym wed afternoon
+        pin = Pin("Gym", 2, [to_slot(2, 14)])                   # the second gym: wed afternoon
         _, first, _, _ = solve_all(week)
         problem = build_problem(**week, old_schedule=first.schedule, pins=[pin])
         a = astar(problem, make_heuristic(problem))
@@ -355,6 +369,30 @@ class TestMovePin(unittest.TestCase):
         self.assertEqual(a.cost, u.cost)
         self.assertEqual(a.cost, brute_force_cost(problem, week, first.schedule))
         self.assertIn(to_slot(2, 14), a.schedule.values())
+
+
+class TestFixedEventsStayPut(unittest.TestCase):
+    # a fixed event is not a copy, so the search has nothing to move: it can only
+    # place flexible tasks around it. checked on every week that has one, with
+    # a*, ucs and dfs, and again when re-planning.
+    def test_no_search_places_anything_on_a_fixed_event_and_none_is_changed(self):
+        for name, make_week in SOLVABLE_WEEKS.items():
+            week = make_week()
+            events = list(week.get("fixed_events", ()))
+            if not events:
+                continue
+            with self.subTest(week=name):
+                taken = set().union(*(e.slots for e in events))
+                problem, a, u, d = solve_all(week)
+                self.assertEqual({c.task_name for c in problem.copies},
+                                 {t.name for t in week["tasks"]})    # no copy for an event
+                for result in (a, u, d):
+                    for copy, start in result.schedule.items():
+                        self.assertFalse(taken & set(range(start, start + copy.duration)))
+                self.assertEqual(week.get("fixed_events"), events)
+                _, again, _, _ = solve_all(make_week(), old_schedule=a.schedule)
+                for copy, start in again.schedule.items():
+                    self.assertFalse(taken & set(range(start, start + copy.duration)))
 
 
 class TestReplanning(unittest.TestCase):

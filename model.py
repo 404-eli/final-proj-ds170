@@ -16,6 +16,7 @@ Occupied hours are kept as one int bitmask (bit i set = slot i is taken), so
 from dataclasses import dataclass
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+DAY_FULL = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 NUM_DAYS = 7
 FIRST_HOUR = 7                                # first usable hour (7 AM)
 END_HOUR = 22                                 # day ends at 10 PM (exclusive)
@@ -36,6 +37,13 @@ def to_slot(day, hour):
     if not (0 <= day < NUM_DAYS and FIRST_HOUR <= hour < END_HOUR):
         raise ValueError(f"no slot for day={day}, hour={hour}")
     return day * HOURS_PER_DAY + (hour - FIRST_HOUR)
+
+
+# a clock hour (0-24) as a short label: 7 -> "7am", 12 -> "12pm", 23 -> "11pm",
+# 24 -> "12am". hours past noon have 12 subtracted and 12 itself is noon.
+def hour_label(hour):
+    hour %= 24
+    return f"{hour % 12 or 12}{'am' if hour < 12 else 'pm'}"
 
 
 # convert a slot number back to (day, hour); the inverse of to_slot.
@@ -125,6 +133,14 @@ class Block:
         object.__setattr__(self, "slots", frozenset(self.slots))
 
 
+# a "not ..." request: the same hard rule as a Block (the planner and the search
+# treat it as one), but kept as its own type so the "understood" list can label
+# it "reject" and not "block".
+@dataclass(frozen=True)
+class Reject(Block):
+    pass
+
+
 # A flexible task the planner must place ("gym three times").
 # `count` is how many times it must be scheduled in the week; each time lasts
 # `duration` consecutive hours.
@@ -149,17 +165,32 @@ class Preference:
         object.__setattr__(self, "good_slots", frozenset(self.good_slots))
 
 
-# hard rule from "move gym to tuesday 12pm": one copy of the task must start
-# in `slots`. a single time gives one slot; a part of the day ("friday
-# morning") gives every start slot in that part. the search picks which copy
-# to pin (the one whose old placement is closest in time).
+# hard rule from a move: copy number `copy_index` of the task must start in
+# `slots`. a single time gives one slot; a part of the day ("friday morning")
+# gives every start slot in that part. the parser leaves copy_index as None for
+# the short form ("move gym to tuesday 12pm") and the planner fills it in.
 @dataclass(frozen=True)
 class Pin:
     task_name: str
+    copy_index: object      # 1-based copy number, or None until the planner picks it
     slots: frozenset
 
     def __post_init__(self):
         object.__setattr__(self, "slots", frozenset(self.slots))
+
+
+# what the parser returns for "move geometry class from monday 9am to tuesday
+# 3pm [for 2 hours]". it only says what the user typed; the planner finds the
+# item at the "from" time and decides whether it is a fixed event or a task.
+# duration is None when "for n hours" was left out (keep the old length).
+@dataclass(frozen=True)
+class Move:
+    name: str
+    from_day: int
+    from_hour: int
+    to_day: int
+    to_hour: int
+    duration: object = None
 
 
 # one placement unit of a Task, such as the second of three gym sessions.

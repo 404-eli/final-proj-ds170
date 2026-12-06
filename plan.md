@@ -1,20 +1,24 @@
-# AteSked — Build Plan for Claude Code (revised Dec 6)
+# AteSked — Build Plan for Claude Code (revised Dec 6, v2)
 
 ## Project summary
 
-AteSked is a command-line weekly planner. The user types requests in plain English
-("gym three times, nothing after 9pm, gym preferably mornings"). A hand-written
-parser turns the text into rules, and an A* search written from scratch builds the
-schedule with the lowest total penalty. This is a solo course project for
-Intro to AI (CMSC/DS 170).
+AteSked is a weekly planner. The user types requests in plain English
+("i have geometry class on monday at 9am for 2 hours, gym 3 times, nothing after
+9pm"). A hand-written parser turns the text into rules, and an A* search written
+from scratch builds the schedule with the lowest total penalty. It runs in the
+terminal (`main.py`) and, optionally, in a simple Tkinter window (`gui.py`).
+This is a solo course project for Intro to AI (CMSC/DS 170). The two syllabus
+areas are Natural Language Processing (the parser) and Problem Solving and
+Search (A*).
 
 ## Current status
 
 - DONE: Phase 1 (model, display, A*, UCS, DFS), Phase 2 (parser), Phase 3
-  (command-line loop with re-planning). These already exist in the repo.
-- TO DO, in this order: Phase A (bug fixes), Phase B (evaluation),
-  Phase C (README), Phase D (report support). Phase E (website) is optional and
-  only starts after A–D are done.
+  (command-line loop), Phase A (bug fixes), Phase A2 (help, error hints, first
+  move pattern), Phase B (first evaluation run).
+- TO DO, in this order: Phase A3 (named fixed events, fixed vs flexible, new
+  move pattern), Phase B2 (re-run the evaluation), Phase C (README),
+  Phase D (report support), Phase E (optional GUI).
 
 Before changing anything, read the existing code and compare it with the
 "Core design" section below. Keep the existing file names and structure; only
@@ -23,16 +27,19 @@ the design instead of silently rewriting it.
 
 ## Hard rules for this project
 
-- Python 3.10+, standard library only (heapq, dataclasses, time, random, re).
-  No scheduling, search, or NLP libraries. No web framework in the core.
+- Python 3.10+, standard library only (heapq, dataclasses, time, random, re,
+  tkinter). No scheduling, search, or NLP libraries. No web framework.
 - A*, uniform-cost search (UCS), depth-first search (DFS), and the parser stay
   written from scratch. Do not use constraint solvers or parser generators.
 - No machine learning. A rejected slot becomes a new hard rule, nothing more.
+- Every user request goes through the parser. The GUI must never collect rule
+  details (type, day, time, duration) through dropdowns, radio buttons, or
+  form fields; buttons may only insert a sentence template into the text box.
 - Keep code small and readable, with short docstrings.
 - Run all tests after every change. Do not start a new phase until the current
   phase's "Done when" check passes. Stop after each phase and summarize what
   changed, file by file.
-- Do NOT run `git commit` (or `git add`, `git push`) at any point. I review and
+- Do NOT run `git commit`, `git add`, or `git push` at any point. I review and
   commit the changes myself. When a phase is done, suggest a commit message
   instead.
 
@@ -41,8 +48,11 @@ the design instead of silently rewriting it.
 ```
 atesked/
 ├── main.py              # command-line loop
-├── model.py             # Slot helpers, Task, rules, Schedule
+├── gui.py               # optional Tkinter window (Phase E)
+├── planner.py           # plan(text, state) -> result, shared by main.py and gui.py
+├── model.py             # Slot helpers, rules, Schedule
 ├── display.py           # text grid + stats
+├── help_text.py         # the pattern table and help text, shared by CLI and GUI
 ├── parser/
 │   ├── lexer.py
 │   ├── parser.py
@@ -55,31 +65,41 @@ atesked/
 ├── tests/
 │   ├── test_search.py
 │   ├── test_parser.py
-│   ├── parser_cases.py  # 15+ sentences with expected rules
+│   ├── parser_cases.py  # sentences with expected rules
 │   └── search_cases.py  # 12+ weeks
 ├── evaluate.py          # runs all experiments, prints and saves tables
-├── results/             # evaluate.py writes tables here (created in Phase B)
+├── results/
 └── README.md
 ```
+
+(`planner.py` and `help_text.py` are new if they do not exist yet; if the same
+logic already lives elsewhere, move it there without changing behaviour.)
 
 ## Core design (reference)
 
 **Time.** Monday to Sunday, 7 AM to 10 PM, one-hour slots: 105 slots numbered
-0–104, `slot = day * 15 + (hour - 7)`, day 0 = Monday. A task of duration d
+0–104, `slot = day * 15 + (hour - 7)`, day 0 = Monday. An item of duration d
 starting at slot s uses s .. s+d-1, all on the same day, ending by 10 PM.
 
-**Occupancy.** Int bitmask, bit i = slot i. Overlap: `mask & task_bits != 0`.
+**Occupancy.** Int bitmask, bit i = slot i.
+
+**Two kinds of items.**
+- **Fixed event**: has a name, a day, a start time, and a duration set by the
+  user. The search never moves it. Only an explicit `move` request changes it.
+- **Flexible task**: has a name, a duration, and a count. A* chooses where it
+  goes and may move it when re-planning.
 
 **Rules.** `FixedEvent(name, slots)`, `Block(slots)`,
-`Task(name, duration, count)`, `Preference(task_name, good_slots, penalty)`.
+`Task(name, duration, count)`, `Preference(task_name, good_slots, penalty)`,
+`Pin(task_name, copy_index, slots)` (one copy of a flexible task forced into
+the given slots).
 
 **Task copies.** Each Task becomes copies (Gym#1, Gym#2, ...) in a fixed order:
 sorted by task name, then copy number.
 
 **Domains.** Before search, each copy's allowed start slots: fits on one day,
-touches no Block or FixedEvent. Empty domain → "impossible" without searching.
-
-**State.** `(k, placements, mask)`, hashable.
+touches no Block or FixedEvent; a pinned copy's domain is only its pin.
+Empty domain → "impossible" without searching.
 
 **Successors.** For each slot in domain[k]: skip if it overlaps mask; skip if
 the previous copy of the same task starts at or after it; skip if it is on the
@@ -92,123 +112,134 @@ the copy's slot differs from the previous schedule.
 **Too many copies.** If a task's count is more than the number of days that
 still have an allowed slot for it, report "impossible" before searching.
 
-**Heuristic.** For each copy, precompute its minimum possible preference
-penalty over its domain (move penalty 0 in the minimum if any slot matches the
-old placement; adjacent-day penalty always counted as 0). h(state) = sum of
-those minimums for copies k..end. Must never overestimate.
+**Heuristic.** For each copy, its minimum possible preference penalty over its
+domain (move penalty 0 in the minimum if any slot matches the old placement;
+adjacent-day penalty always 0). h(state) = sum for copies k..end. Must never
+overestimate.
 
-**A*.** heapq entries `(f, -k, counter, g, state)`: lowest f first; among equal
-f, prefer states with more tasks placed (-k), then the counter. Keep `best_g`
-and skip states reached with higher g. Goal test when a state is popped. Node
-limit 200,000 → status "limit". Result object: schedule, cost,
+**A*.** heapq entries `(f, -k, counter, g, state)`. Keep `best_g`. Goal test
+on pop. Node limit 200,000 → status "limit". Result: schedule, cost,
 nodes_expanded, nodes_generated, runtime_seconds, status
 ("ok" | "impossible" | "limit"). UCS = same function with h = 0.
 
-**DFS.** Explicit stack, returns the first complete schedule, same result object.
+**DFS.** Explicit stack, first complete schedule, same result object.
 
-## Phase A — Bug fixes (~2 h)
+## Grammar (target after Phase A3)
 
-Two known bugs:
-1. "gym 3 times" puts all three sessions on the same day (Mon 7, 8, 9 AM).
-2. "gym 8 times" hits the 200,000-node limit even though a schedule exists.
+```
+request    := clause (("," | "and") clause)*
+clause     := fixed | task | block | preference | reject | move
+fixed      := "i have" NAME+ ["class"] "on" DAY "at" TIME [","] ["for" NUMBER ("hour"|"hours")]
+task       := NAME+ [NUMBER "times"] [","] ["for" NUMBER ("hour"|"hours")]
+block      := ("no" | "nothing" | "free") time_expr
+              | "do not schedule anything" time_expr
+preference := NAME+ "preferably" time_expr
+reject     := "not" time_expr
+move       := "move" NAME+ ["class"] "from" DAY TIME "to" DAY TIME [","] ["for" NUMBER ("hour"|"hours")]
+time_expr  := DAY [PART] | PART | ("before" | "after") TIME | DAY ("before"|"after") TIME
+TIME       := "9am" | "9 am" | "9:00am" | "12pm" | "12 pm" | "noon" ...
+```
 
-Do:
-1. In `search/problem.py`, add the same-day check to the successors and the
-   adjacent-day penalty to the step cost, as in Core design.
-2. Add the "too many copies" check before search. After fix 1, "gym 8 times"
-   must return "impossible" instantly (8 sessions, only 7 days).
-3. In `search/astar.py`, change the heap entry to `(f, -k, counter, g, state)`
-   so that among equal scores A* goes deeper first. This keeps the result
-   optimal but stops it from wandering through thousands of tied partial
-   schedules.
-4. Check the heuristic still ignores the adjacent-day penalty.
-5. Add tests to `tests/test_search.py`:
-   - "gym 3 times" on an empty week → 3 different days, none back-to-back,
-     cost 0;
-   - "gym 8 times" → status "impossible", 0 nodes expanded;
-   - "gym 7 times" → ok, one per day;
-   - the reference example at the bottom of this file gives cost 1;
-   - A* cost == UCS cost on all existing hand-made weeks;
-   - h(start) ≤ optimal cost on all of them.
-6. Re-run these four demo inputs in order and print the output:
-   `i have class on monday at 9am for 2 hours`,
-   `study preferably mornings, gym preferably afternoons`,
-   `gym, study for 2 hours, nothing after 9pm`,
-   `gym 3 times`.
+- `NAME+` is one or more words not used as keywords; it stops at the next
+  keyword ("on", "from", "to", "preferably", a NUMBER followed by "times", ...).
+- If "class" follows the name, it is kept in the stored name
+  ("geometry class"). "class" is optional: "i have org meeting on friday at
+  3pm" is valid.
+- Default duration 1 hour, default count 1, default preference penalty 2.
+- A comma directly before "for" belongs to the same clause, not a new one.
+- The earlier Phase A2 move form (`move NAME to DAY TIME`) keeps working for
+  flexible tasks with only one copy; with several copies it replies asking for
+  the `from` form.
 
-**Done when:** all tests pass and "gym 3 times" lands on 3 spread-out days.
+## Phase A3 — Named fixed events, fixed vs flexible, and the new move (~3–4 h)
 
-## Phase A2 — Make the parser easier to talk to (~1.5 h)
+1. **Lexer and parser:** implement the grammar above. Multi-word names, optional
+   "class", comma before "for", "12 pm" and "12pm".
+2. **Time checks with clear messages** (no generic "could not parse"):
+   - an item that would end after 10 PM: "geometry class would end at 11pm;
+     the day ends at 10pm."
+   - a time before 7 AM: "the day starts at 7am."
+3. **Fixed events are protected:**
+   - A* never moves them (already true; add a test).
+   - A `not ...` or `nothing ...` request that would cover a fixed event is
+     refused with: "<name> is fixed. To change it, type: move <name> from
+     <day> <time> to <day> <time>". Nothing changes.
+   - Adding a fixed event that overlaps another fixed event is refused with the
+     name of the clash.
+4. **Move:**
+   - Find the item at the "from" day and time by name (case-insensitive).
+     If none: "There's no <name> on <day> at <time>."
+   - If "for n hours" is missing, keep the old duration.
+   - Target checks: must fit by 10 PM; must not overlap a Block or another
+     fixed event ("Tuesday 3pm is taken by <name> (fixed).").
+   - Fixed event: update its slots directly, then re-run A* for the flexible
+     tasks with the old schedule passed in, so clashing tasks move and are
+     marked [M]. The moved fixed event is marked [M] too.
+   - Flexible task: add a Pin for that exact copy (the one at the "from" slot),
+     replacing any older pin for the same copy, then re-run A*.
+   - If the re-plan is impossible, refuse the move and change nothing.
+5. **"Understood" output** labels every rule: `fixed event`, `flexible task`,
+   `block`, `preference`, `reject`, `move`.
+6. **Help text:** move the pattern table into `help_text.py` and update it:
 
-Problem: "gym move to tuesday 12 pm" fails with "could not parse at 'tuesday':
-expected ',' or 'and'", and nothing tells the user which phrasings work.
+   | To do this | Type |
+   |---|---|
+   | Add a fixed event | `i have geometry class on monday at 9am for 2 hours` |
+   | Add a flexible task | `gym 3 times`, `study for 2 hours` |
+   | Block time | `nothing after 9pm`, `free sunday` |
+   | Add a preference | `gym preferably mornings` |
+   | Reject a slot | `not tuesday morning` |
+   | Move anything | `move geometry class from monday 9am to tuesday 3pm` |
 
-1. **Help text.** On start-up and on `help`, print the supported patterns as a
-   short table with one example each: add a task, add a fixed event, block time,
-   add a preference, reject a slot, move a task. Mention that clauses are joined
-   with commas or "and".
-2. **Better errors.** When parsing fails, keep the position info but add one
-   line, "Did you mean: <closest pattern example>?", chosen from the clause the
-   parser was trying when it stopped (e.g. stopped after a NAME →
-   suggest the task, preference, and move patterns).
-3. **Move pattern.** Add to the grammar:
-   ```
-   move := "move" NAME "to" DAY (TIME | PART)
-   ```
-   Also accept "NAME move to DAY ..." and "TIME" written as "12 pm" or "12pm".
-   Behaviour: pin one copy of that task to the slot as a hard rule
-   (a `Pin(task_name, slot)` rule). In the search, the pinned slot is the only
-   domain for one copy of that task (choose the copy whose old placement is
-   closest in time, so the fewest other items move). With a PART instead of a
-   TIME, the domain is every slot in that part of that day. Then re-plan
-   everything else with the move penalty as usual. If the slot is blocked or
-   taken by a fixed event, reply with a clear message and change nothing. If the
-   task doesn't exist, say so.
-4. Add parser cases for the move pattern (at least 3, including one that must
-   be rejected) and search tests: after "gym 3 times", "move gym to tuesday
-   12pm" puts one gym session at Tue 12 PM, marked [M], and A* cost == UCS cost.
+   Plus notes: join requests with commas or "and"; the day runs 7 AM–10 PM;
+   fixed events only move with `move`; flexible tasks are placed by the planner.
+   `main.py` prints it on start-up and on `help`.
+7. **Error hints:** the "Did you mean" line uses the new table's examples.
+8. **Tests** (add to `parser_cases.py` and `test_search.py`):
+   - parser: multi-word fixed event names; fixed event without "class";
+     `move ... from ... to ...` with and without "for n hours"; comma before
+     "for"; "12 pm"; at least 3 new sentences that must be rejected
+     (e.g. ending after 10 PM, move with no "from", missing time);
+   - search: moving a fixed event makes a clashing gym session move ([M]);
+     moving one of three gym sessions moves only that one; `not` on a fixed
+     event is refused; a move to a blocked slot is refused and nothing changes;
+     A* cost == UCS cost on all new weeks.
+9. Run these in `main.py` and show the output:
+   `i have geometry class on monday at 9am for 2 hours`,
+   `gym 3 times, gym preferably mornings`,
+   `move geometry class from monday 9am to tuesday 3pm`,
+   `not tuesday 3pm`,
+   `move gym from <one gym day and time> to friday 5pm`,
+   `i have geometry class on monday at 9pm for 2 hours`.
 
-**Done when:** "move gym to tuesday 12pm" and "gym move to tuesday 12 pm" both
-work in `main.py`, `help` shows the pattern table, and all tests pass.
+**Done when:** all tests pass and the six inputs above behave as described.
 
-## Phase B — Evaluation (~5 h)
+## Phase B2 — Re-run the evaluation (~1 h)
 
-1. Check `tests/parser_cases.py` has at least 15 sentences with expected rules:
-   normal requests, unusual phrasing, and at least 3 that must be rejected.
-   Add any missing ones.
-2. Check `tests/search_cases.py` has at least 12 weeks: light, packed,
-   clashes, repeated tasks, a re-plan after a rejection, and impossible
-   requests. Add any missing ones.
-3. `evaluate.py` (fixed random seed) prints three tables and also saves each as
-   a Markdown file in `results/`:
-   - **Table 1 — Parser:** for my parser and the keyword baseline, the number
-     and percentage of sentences fully correct, rules extracted correctly, and
-     reject sentences correctly rejected.
-   - **Table 2 — Search:** for each week, cost / nodes expanded / runtime for
-     A*, UCS, and DFS, plus a column "A* = UCS?" (yes/no).
-   - **Table 3 — Scaling:** 2 to 8 flexible tasks (one-session tasks with
-     random preferences, same seed), nodes expanded and runtime for A* and UCS,
-     and the status (ok/limit). Run each size 3 times and report the average.
-4. After the tables, print a short plain-text summary: average node savings of
-   A* over UCS, how much worse DFS cost was on average, and the largest task
-   count A* finished under the limit.
+The parser changed, so the tables must be regenerated.
+1. Make sure `parser_cases.py` includes the Phase A3 cases (keep the old ones).
+2. Make sure `search_cases.py` includes at least 2 move weeks (one fixed, one
+   flexible).
+3. Run `python evaluate.py`. Show all three tables and the summary, and say
+   what changed compared with the previous run in `results/`.
 
-**Done when:** `python evaluate.py` runs without errors, every "A* = UCS?" is
-yes, and the files exist in `results/`.
+**Done when:** it runs without errors, every "A* = UCS?" is yes, and
+`results/` holds the new tables.
 
 ## Phase C — README (~1 h)
 
-Write `README.md` with:
+If a README already exists, update it instead of rewriting it.
 1. One-paragraph description of AteSked.
 2. Requirements (Python 3.10+, no installs) and how to run `python main.py`,
-   `python evaluate.py`, and the tests.
-3. Example session using the demo inputs from Phase A, with sample output.
-4. The grammar (copy from `parser/parser.py`) and a list of what it does not
-   understand.
-5. Folder overview.
-6. Results: paste the tables from `results/`.
-7. Known limitations (e.g. one-hour slots only, up to about N tasks before
-   hitting the node limit, from Table 3).
+   `python evaluate.py`, the tests, and (if Phase E is done) `python gui.py`.
+3. "How to talk to AteSked": the pattern table from `help_text.py`, the
+   fixed vs flexible explanation, and the 7 AM–10 PM limit.
+4. Example session using the Phase A3 inputs, with sample output.
+5. The full grammar and a list of what it does not understand.
+6. Folder overview.
+7. Results: the tables from `results/`.
+8. Known limitations (one-hour slots, the task count where the node limit is
+   reached from Table 3, the fixed set of sentence patterns).
 
 **Done when:** following the README on a fresh clone runs everything.
 
@@ -217,36 +248,44 @@ Write `README.md` with:
 Claude Code only helps: list the key numbers from `results/` that the report
 needs, and explain any result I ask about. I write the report myself.
 
-## Phase E — Optional simple GUI (only if A–D are done, ~2–3 h)
+## Phase E — Optional simple GUI (only if A3–D are done, ~3 h)
 
-A small desktop window built with Tkinter (part of Python's standard library,
-no installs). It is only a new front end: it calls the same planning function
-that `main.py` uses. The parser and search do not change.
+A Tkinter window. It is only a new front end: it calls `planner.plan()`, the
+same function `main.py` uses. The parser and search do not change.
 
-1. If `main.py` mixes the planning logic with printing, first move the logic
-   into one function, e.g. `plan(text, state) -> result`, that both `main.py`
-   and the GUI call. `main.py` must behave exactly as before.
-2. Create `gui.py` (run with `python gui.py`) with:
-   - **Top:** a text box and a "Send" button (Enter also sends), plus "Reset"
-     and "Help" buttons. Help shows the same pattern table as the
-     command-line `help`.
-   - **Middle:** the week as a grid: 7 columns (Mon–Sun) × 15 rows
-     (7 AM–9 PM). Each cell shows the item name. Colors: fixed = grey,
-     new = green, moved = orange, blocked = light red with "x", empty = white.
-     Add a small color legend.
-   - **Right side:** "Understood" panel listing the parsed rules of the last
-     request.
+1. Make sure `main.py` and `gui.py` both use `planner.plan()` and
+   `help_text.py`. `main.py` must behave exactly as before.
+2. `gui.py` (run with `python gui.py`), one window:
+   - **Top:** a text box, a "Send" button (Enter also sends), "Reset", and
+     "Help". Under the text box, a one-line "Try this" hint (on a parse error
+     it shows the "Did you mean" example).
+   - **Template buttons:** "+ Fixed event", "+ Flexible task", "Move". Each only
+     inserts a sentence to complete into the text box, e.g.
+     `i have ___ class on ___ at ___ for ___ hours`, and selects the first
+     blank. They never send anything by themselves.
+   - **Left: "How to talk to AteSked" panel**, always visible, showing the
+     pattern table from `help_text.py` with one example per row and the short
+     notes (commas/"and", 7 AM–10 PM, fixed vs flexible).
+   - **Middle:** the week grid, 7 columns (Mon–Sun) × 15 rows (7 AM–9 PM),
+     each cell showing the item name. Colors: fixed = grey with a lock symbol,
+     new flexible = green, moved = orange, blocked = light red with "x",
+     empty = white. Color legend under the grid.
+   - **Right: "Understood" panel** listing the parsed rules of the last
+     request, each labelled fixed event / flexible task / block / preference /
+     reject / move.
    - **Bottom:** status line with cost, nodes expanded, and runtime, or the
-     error message (parse error with its "Did you mean" hint, impossible, or
-     search limit) shown in red.
-3. Keep it plain: default Tkinter widgets, one window, no images, no extra
-   libraries.
-4. Add a short "GUI" section to the README with the run command and a
-   screenshot placeholder.
+     error message in red.
+   - **Help button:** opens a separate window with every pattern, two examples
+     each, the fixed vs flexible explanation, the 7 AM–10 PM limit, and a short
+     "what AteSked can't understand" list. All instructions must be available
+     inside the GUI; nothing should require the terminal.
+3. Default Tkinter widgets only, no images, no extra libraries.
+4. Add a "GUI" section to the README with the run command and a screenshot
+   placeholder.
 
-**Done when:** `python gui.py` opens the window, the four demo inputs plus
-"gym 3 times" and "move gym to tuesday 12pm" show the right colors and
-numbers, `main.py` still works, and all tests pass.
+**Done when:** `python gui.py` opens the window; the six Phase A3 inputs show
+the right colors, labels, and numbers; template buttons only fill the text
+box; Help shows the full rules; `main.py` still works; all tests pass.
 
 ## Reference example (for tests)
 
