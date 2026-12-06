@@ -1,3 +1,4 @@
-plan.md
+*.md
 __pycache__/
 *.pyc
+*.md
