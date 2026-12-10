@@ -286,10 +286,6 @@ inputs from the example session to see the same plans, with the same costs and
 node counts. Nothing needs the terminal: all the instructions are inside the window.
 It is about 1200 x 500 pixels.
 
-![AteSked window](docs/gui.png)
-<!-- screenshot placeholder: run python gui.py, type the example session, save a
-     screenshot as docs/gui.png -->
-
 ```
  [ text box ........................................ ] [Send] [Reset] [Help]
  Try this: gym 3 times
